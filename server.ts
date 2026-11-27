@@ -28,9 +28,12 @@ interface Player {
   holdLeft: number   // seconds the claw stays at the bottom while closing
 }
 
+type BallKind = 'ball' | 'fluted'
+
 interface Prize {
   id: number
   color: string
+  kind: BallKind
   grabbed: boolean
 }
 
@@ -53,15 +56,35 @@ const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }
 
 // ---- Prize pool ----
 
-const SILVER = '#b4b8be'
-const CREAM = '#ede8dc'
-const YELLOW = '#e6d38e'
+// Weighted ball mixes; the screen can pick one with /game?theme=<name>.
+const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> = {
+  pastel: [
+    ['#dcdeb9', 'ball', 18], // celadon
+    ['#e5d46c', 'ball', 17], // butter
+    ['#a2c25e', 'ball', 13], // lime
+    ['#5e9dd5', 'ball', 11], // sky
+    ['#dd86c1', 'ball', 11], // pink
+    ['#b3d4e1', 'ball', 10], // aqua
+    ['#efefea', 'ball', 12], // white
+    ['#ecebe6', 'fluted', 5],
+    ['#a9abae', 'fluted', 3],
+  ],
+  silver: [
+    ['#b4b8be', 'ball', 52],
+    ['#ede8dc', 'ball', 28],
+    ['#e6d38e', 'ball', 14],
+    ['#ecebe6', 'fluted', 6],
+  ],
+}
+let theme = 'pastel'
 
 function freshPrizes(): Prize[] {
+  const mix = THEMES[theme]
+  const total = mix.reduce((s, m) => s + m[2], 0)
   return Array.from({ length: PRIZE_COUNT }, (_, i) => {
-    const roll = Math.random()
-    const color = roll < 0.55 ? SILVER : roll < 0.85 ? CREAM : YELLOW
-    return { id: i + 1, color, grabbed: false }
+    let roll = Math.random() * total
+    const [color, kind] = mix.find(m => (roll -= m[2]) < 0) ?? mix[0]
+    return { id: i + 1, color, kind, grabbed: false }
   })
 }
 
@@ -70,6 +93,14 @@ function freshPrizes(): Prize[] {
 const players = new Map<string, Player>()
 const queue: string[] = []
 let prizes: Prize[] = freshPrizes()
+
+function setTheme(name: unknown) {
+  if (typeof name !== 'string' || !(name in THEMES) || name === theme) return
+  theme = name
+  for (const p of players.values()) p.grabbedPrizeId = null
+  prizes = freshPrizes()
+  broadcastPrizes()
+}
 
 function getFreeSlot(): Slot | null {
   const used = new Set([...players.values()].map(p => p.slot))
@@ -231,6 +262,7 @@ setInterval(() => {
 io.on('connection', (socket: Socket) => {
   const isScreen = socket.handshake.query.type === 'screen'
   if (isScreen) {
+    setTheme(socket.handshake.query.theme)
     socket.emit('prizes', prizes)
     socket.emit('state', getState())
     return

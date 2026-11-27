@@ -69,7 +69,11 @@ export default function GameScreen() {
     scene.start()
 
     let chipKey = ''
-    const socket: Socket = io(SOCKET_URL, { transports: ['websocket', 'polling'], query: { type: 'screen' } })
+    const theme = new URLSearchParams(window.location.search).get('theme')
+    const socket: Socket = io(SOCKET_URL, {
+      transports: ['websocket', 'polling'],
+      query: theme ? { type: 'screen', theme } : { type: 'screen' },
+    })
     socket.on('prizes', (list: PrizeView[]) => scene.setPrizes(list))
     socket.on('state', (s: GameState) => {
       scene.setPlayers(s.players)

@@ -16,7 +16,7 @@ export interface PlayerView {
   score: number
   timeLeft: number
 }
-export interface PrizeView { id: number; color: string; grabbed: boolean }
+export interface PrizeView { id: number; color: string; kind?: string; grabbed: boolean }
 export interface TimerAnchor { slot: number; x: number; y: number; timeLeft: number }
 
 export const PLAYER_COLORS: Record<number, string> = { 1: '#e74c3c', 2: '#3498db', 3: '#2ecc71' }
@@ -77,27 +77,53 @@ function studioEnvironment() {
   ceiling.rotation.x = Math.PI / 2; ceiling.position.y = 9.8
   env.add(ceiling)
   for (const s of [-1, 1]) {
-    const box = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), basic(new THREE.Color(1.8, 1.75, 1.65)))
+    const box = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), basic(new THREE.Color(0.8, 0.78, 0.74)))
     box.position.set(s * 9.8, 4, -2); box.rotation.y = -s * Math.PI / 2
     env.add(box)
   }
   return env
 }
 
-function ballMaterial(hex: string) {
+function ballMaterial(hex: string, kind: string) {
   const c = new THREE.Color(hex)
   const hsl = { h: 0, s: 0, l: 0 }
   c.getHSL(hsl)
-  if (hsl.s < 0.12 && hsl.l < 0.8) {
-    // Grey prizes render as satin silver, like anodised plastic rather than chrome.
+  if (kind === 'ball' && hsl.s < 0.12 && hsl.l < 0.8) {
+    // Grey plain balls render as satin silver, like anodised plastic rather than chrome.
     return new THREE.MeshPhysicalMaterial({
       color: '#cfd2d6', metalness: 0.7, roughness: 0.44,
       clearcoat: 0.3, clearcoatRoughness: 0.4,
     })
   }
+  // Soft satin plastic: wide diffuse falloff, a thin glossy coat for the small sharp
+  // highlight, and a light sheen that keeps the rim from going muddy.
   return new THREE.MeshPhysicalMaterial({
-    color: c, metalness: 0, roughness: 0.55, clearcoat: 0.35, clearcoatRoughness: 0.4,
+    color: c, metalness: 0, roughness: 0.48,
+    clearcoat: 0.55, clearcoatRoughness: 0.12,
+    sheen: 0.35, sheenRoughness: 0.75, sheenColor: new THREE.Color('#ffffff'),
+    vertexColors: kind === 'fluted',
   })
+}
+
+// Ball with deep rounded lobes running pole to pole, like a citrus press.
+// Vertex colours darken the grooves so they read even under flat light.
+function makeFlutedGeometry() {
+  const geo = new THREE.SphereGeometry(1, 144, 72)
+  const pos = geo.attributes.position
+  const colors = new Float32Array(pos.count * 3)
+  const lobes = 10, depth = 0.26
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i)
+    const phi = Math.atan2(z, x) + y * 0.1
+    const lobe = Math.pow(0.5 + 0.5 * Math.cos(lobes * phi), 0.22)
+    const r = 1 - depth * (1 - lobe) * Math.sqrt(Math.max(0, 1 - y * y))
+    pos.setXYZ(i, x * r, y * r, z * r)
+    const shade = 0.68 + 0.32 * lobe
+    colors.set([shade, shade, shade], i * 3)
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+  geo.computeVertexNormals()
+  return geo
 }
 
 // Flat claw arm in its local frame (x outward from the hub, y up): upper link,
@@ -139,6 +165,12 @@ export class ClawScene {
   private lights = new Float32Array(BALL_CAP).fill(1)
   private frame = 0
   private palette: string[] = []
+  private styleFluted: boolean[] = []
+  private flutedGeo: THREE.BufferGeometry | null = null
+  private quat = new THREE.Quaternion()
+  private euler = new THREE.Euler()
+  private one = new THREE.Vector3(1, 1, 1)
+  private pos = new THREE.Vector3()
   private ballMeshes: THREE.InstancedMesh[] = []
   private rigs = new Map<number, ClawRig>()
   private clawMat = new THREE.MeshStandardMaterial({ color: '#d8dadd', metalness: 0.8, roughness: 0.36 })
@@ -170,18 +202,18 @@ export class ClawScene {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.NeutralToneMapping
-    this.renderer.toneMappingExposure = 1.05
+    this.renderer.toneMappingExposure = 1.0
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.VSMShadowMap
 
     const pmrem = new THREE.PMREMGenerator(this.renderer)
     this.scene.environment = pmrem.fromScene(studioEnvironment(), 0.04).texture
-    this.scene.environmentIntensity = 0.85
+    this.scene.environmentIntensity = 0.6
     this.scene.background = new THREE.Color('#e9e3d8')
     pmrem.dispose()
 
-    this.scene.add(new THREE.HemisphereLight('#fff7ea', '#c2b190', 0.45))
-    this.sun = new THREE.DirectionalLight('#fffaf2', 2.2)
+    this.scene.add(new THREE.HemisphereLight('#fff7ea', '#b8a888', 0.22))
+    this.sun = new THREE.DirectionalLight('#fffaf2', 2.9)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     this.sun.shadow.bias = -0.0006
@@ -324,7 +356,7 @@ export class ClawScene {
     this.box.add(rail)
 
     // Lights follow the box size
-    this.sun.position.set(bw * 0.08, bh * 3, d * 0.9)
+    this.sun.position.set(-bw * 0.35, bh * 3, d * 1.1)
     this.sun.target.position.set(0, 0, 0)
     const cam = this.sun.shadow.camera
     const ext = Math.max(bw, bh, d) * 0.75
@@ -337,12 +369,16 @@ export class ClawScene {
 
   // ---------- balls ----------
 
-  private colorIndex(hex: string) {
-    let i = this.palette.indexOf(hex)
+  // One instanced mesh per (colour, shape) style.
+  private styleIndex(hex: string, kind: string) {
+    const key = `${kind}|${hex}`
+    let i = this.palette.indexOf(key)
     if (i !== -1) return i
     i = this.palette.length
-    this.palette.push(hex)
-    const mesh = new THREE.InstancedMesh(this.ballGeo, ballMaterial(hex), BALL_CAP)
+    this.palette.push(key)
+    this.styleFluted.push(kind === 'fluted')
+    const geo = kind === 'fluted' ? (this.flutedGeo ??= makeFlutedGeometry()) : this.ballGeo
+    const mesh = new THREE.InstancedMesh(geo, ballMaterial(hex, kind), BALL_CAP)
     mesh.castShadow = true; mesh.receiveShadow = true
     mesh.frustumCulled = false
     mesh.count = 0
@@ -353,7 +389,7 @@ export class ClawScene {
 
   private applyPrizes(list: PrizeView[]) {
     const next = new Map<number, number>()
-    for (const p of list) next.set(p.id, this.colorIndex(p.color))
+    for (const p of list) next.set(p.id, this.styleIndex(p.color, p.kind ?? 'ball'))
     const w = this.world
     const firstFill = w.n === 0
     for (let i = w.n - 1; i >= 0; i--) if (!next.has(w.ids[i])) w.removeAt(i)
@@ -623,7 +659,7 @@ export class ClawScene {
       const near = 1 - d / reach
       occ += near * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.3 * Math.max(0, dz / d))
     }
-    let light = Math.max(0.55, 1 - 0.16 * occ)
+    let light = Math.max(0.48, 1 - 0.18 * occ)
     light *= 0.85 + 0.15 * (z + this.depth / 2) / this.depth
     return light
   }
@@ -678,7 +714,14 @@ export class ClawScene {
     for (let i = 0; i < w.n; i++) {
       const mesh = this.ballMeshes[w.color[i]]
       const slot = counts[w.color[i]]++
-      this.mat4.makeTranslation(w.px[i], w.py[i], w.pz[i])
+      if (this.styleFluted[w.color[i]]) {
+        // Fixed per-ball orientation so the lobes of each fluted ball point a different way.
+        const id = w.ids[i]
+        this.euler.set(id * 1.7, id * 2.3, id * 0.9)
+        this.mat4.compose(this.pos.set(w.px[i], w.py[i], w.pz[i]), this.quat.setFromEuler(this.euler), this.one)
+      } else {
+        this.mat4.makeTranslation(w.px[i], w.py[i], w.pz[i])
+      }
       mesh.setMatrixAt(slot, this.mat4)
       mesh.setColorAt(slot, this.shade.setScalar(w.kinematic[i] ? 1 : this.lights[i]))
     }
