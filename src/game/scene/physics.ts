@@ -19,6 +19,7 @@ export class BallWorld {
   private head = new Int32Array(1)
   private gx = 1; private gy = 1; private gz = 1
   w = 10; h = 10; d = 8
+  corner = 0
 
   constructor(readonly cap: number) {
     this.ids = new Int32Array(cap); this.color = new Int32Array(cap); this.kinematic = new Uint8Array(cap)
@@ -28,8 +29,8 @@ export class BallWorld {
     this.next = new Int32Array(cap)
   }
 
-  setBounds(w: number, h: number, d: number) {
-    this.w = w; this.h = h; this.d = d
+  setBounds(w: number, h: number, d: number, corner = 0) {
+    this.w = w; this.h = h; this.d = d; this.corner = corner
     const cell = 2 * this.R
     this.gx = Math.max(1, Math.ceil(w / cell)); this.gy = Math.max(1, Math.ceil(h / cell)); this.gz = Math.max(1, Math.ceil(d / cell))
     this.head = new Int32Array(this.gx * this.gy * this.gz)
@@ -170,14 +171,25 @@ export class BallWorld {
     }
   }
 
+  // Keep ball centres inside the box shrunk by R. With rounded corners that region is
+  // a smaller box (the core) grown by (corner - R): clamp to the core, then cap the offset.
   private solveWalls() {
     const { n, px, py, pz, kinematic, R } = this
-    const xMax = this.w / 2 - R, zMax = this.d / 2 - R, yMax = this.h - R
+    const rr = Math.max(R, this.corner)
+    const grow = rr - R
+    const ax = this.w / 2 - rr, ay = this.h / 2 - rr, az = this.d / 2 - rr
+    const cy = this.h / 2
     for (let i = 0; i < n; i++) {
       if (kinematic[i]) continue
-      if (px[i] < -xMax) px[i] = -xMax; else if (px[i] > xMax) px[i] = xMax
-      if (pz[i] < -zMax) pz[i] = -zMax; else if (pz[i] > zMax) pz[i] = zMax
-      if (py[i] < R) py[i] = R; else if (py[i] > yMax) py[i] = yMax
+      const x = px[i], y = py[i] - cy, z = pz[i]
+      const qx = Math.max(-ax, Math.min(ax, x))
+      const qy = Math.max(-ay, Math.min(ay, y))
+      const qz = Math.max(-az, Math.min(az, z))
+      const dx = x - qx, dy = y - qy, dz = z - qz
+      const len2 = dx * dx + dy * dy + dz * dz
+      if (len2 <= grow * grow) continue
+      const k = grow / Math.sqrt(len2)
+      px[i] = qx + dx * k; py[i] = qy + dy * k + cy; pz[i] = qz + dz * k
     }
   }
 }
