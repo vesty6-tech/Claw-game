@@ -7,7 +7,7 @@ const TURN_DURATION = 25
 const GRAVITY = 1400       // px/s²
 const RESTITUTION = 0.20   // bounce factor
 const DAMPING = 0.982      // per-frame velocity retention
-const SOLVER_PASSES = 5    // collision iteration passes for stability
+const SOLVER_PASSES = 6    // collision iteration passes for stability (50 balls)
 
 const PLAYER_COLORS: Record<number, string> = {
   1: '#e02828',
@@ -90,44 +90,56 @@ function rrect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
 // ---- Draw functions ----
 
 function drawPlasticBall(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
-  // Ground shadow
+  // Ground contact shadow (flattened ellipse beneath ball)
   ctx.save()
-  const sg = ctx.createRadialGradient(x, y + r * 0.9, 0, x, y + r * 0.9, r * 0.88)
-  sg.addColorStop(0, 'rgba(0,0,0,0.20)')
+  const sg = ctx.createRadialGradient(x, y + r * 0.88, 0, x, y + r * 0.88, r * 0.95)
+  sg.addColorStop(0, 'rgba(0,0,0,0.26)')
+  sg.addColorStop(0.6, 'rgba(0,0,0,0.10)')
   sg.addColorStop(1, 'rgba(0,0,0,0)')
   ctx.fillStyle = sg
   ctx.beginPath()
-  ctx.ellipse(x, y + r * 0.86, r * 0.86, r * 0.19, 0, 0, Math.PI * 2)
+  ctx.ellipse(x, y + r * 0.84, r * 0.90, r * 0.21, 0, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 
-  // Main body
-  const grad = ctx.createRadialGradient(x - r * 0.28, y - r * 0.28, r * 0.04, x + r * 0.12, y + r * 0.14, r)
-  grad.addColorStop(0, lighten(color, 62))
-  grad.addColorStop(0.36, lighten(color, 20))
+  // Main sphere body — satin/matte plastic finish
+  // Lit from upper-left, single gradient center
+  const grad = ctx.createRadialGradient(x - r * 0.22, y - r * 0.22, r * 0.04, x + r * 0.08, y + r * 0.1, r)
+  grad.addColorStop(0,    lighten(color, 50))
+  grad.addColorStop(0.38, lighten(color, 16))
   grad.addColorStop(0.72, color)
-  grad.addColorStop(1, darken(color, 55))
+  grad.addColorStop(1,    darken(color, 44))
   ctx.fillStyle = grad
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
 
-  // Primary specular (top-left)
-  const sx = x - r * 0.30, sy = y - r * 0.30
-  const s1 = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 0.50)
-  s1.addColorStop(0, 'rgba(255,255,255,0.92)')
-  s1.addColorStop(0.44, 'rgba(255,255,255,0.28)')
-  s1.addColorStop(1, 'rgba(255,255,255,0)')
+  // Large soft specular (satin = wide spread, moderate intensity)
+  const sx = x - r * 0.26, sy = y - r * 0.28
+  const s1 = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 0.72)
+  s1.addColorStop(0,    'rgba(255,255,255,0.78)')
+  s1.addColorStop(0.28, 'rgba(255,255,255,0.32)')
+  s1.addColorStop(0.65, 'rgba(255,255,255,0.06)')
+  s1.addColorStop(1,    'rgba(255,255,255,0)')
   ctx.fillStyle = s1
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
 
-  // Secondary specular (bounce light, bottom-right)
-  const s2 = ctx.createRadialGradient(x + r * 0.52, y + r * 0.50, 0, x + r * 0.52, y + r * 0.50, r * 0.26)
-  s2.addColorStop(0, 'rgba(255,255,255,0.28)')
-  s2.addColorStop(1, 'rgba(255,255,255,0)')
-  ctx.fillStyle = s2
+  // Tiny sharp hot spot inside specular (adds realism)
+  const hs = ctx.createRadialGradient(sx + r*0.06, sy + r*0.06, 0, sx + r*0.06, sy + r*0.06, r * 0.22)
+  hs.addColorStop(0,   'rgba(255,255,255,0.65)')
+  hs.addColorStop(1,   'rgba(255,255,255,0)')
+  ctx.fillStyle = hs
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+
+  // Subtle ambient occlusion / darkening on lower-right rim
+  const ao = ctx.createRadialGradient(x, y, r * 0.55, x, y, r)
+  ao.addColorStop(0, 'rgba(0,0,0,0)')
+  ao.addColorStop(1, 'rgba(0,0,0,0.12)')
+  ctx.fillStyle = ao
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
@@ -332,7 +344,7 @@ export default function GameScreen() {
     const railY = mechH * 0.52
     const sc = W / 700
     const floorY = gY + gH          // physics floor
-    const ballR = Math.max(17, Math.min(30, gW * 0.054))
+    const ballR = Math.max(18, Math.min(34, gW * 0.056))
 
     // ---- Physics: initialize on first state ----
     if (s && !initializedRef.current && s.prizes.length > 0) {
@@ -463,7 +475,7 @@ export default function GameScreen() {
       for (const player of s.players) {
         if (player.phase === 'idle') continue
         const clawPixelX = gX + (player.clawX / 100) * gW
-        const descentMax = gH * 0.72
+        const descentMax = gH * 0.80
         const clawPixelY = gY + 15 * sc + (player.clawY / 100) * descentMax
         const hasGrab = player.grabbedPrizeId !== null
         // Claw tip center and effective radius
@@ -496,7 +508,7 @@ export default function GameScreen() {
         const b = physBalls.get(player.grabbedPrizeId)
         if (b) {
           const clawPixelX = gX + (player.clawX / 100) * gW
-          const descentMax = gH * 0.72
+          const descentMax = gH * 0.80
           const clawPixelY = gY + 15 * sc + (player.clawY / 100) * descentMax
           b.x = clawPixelX
           b.y = clawPixelY + 54 * sc
@@ -582,7 +594,7 @@ export default function GameScreen() {
         const color = PLAYER_COLORS[player.slot]
         const springColor = SPRING_COLORS[player.slot]
         const clawPixelX = gX + (player.clawX / 100) * gW
-        const descentMax = gH * 0.72
+        const descentMax = gH * 0.80
         const clawPixelY = gY + 15 * sc + (player.clawY / 100) * descentMax
 
         drawWhiteClaw(ctx, clawPixelX, clawPixelY, railY, player.grabbedPrizeId !== null, color, springColor, W)
