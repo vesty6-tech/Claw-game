@@ -1,5 +1,4 @@
 import * as THREE from 'three'
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { BallWorld, Sphere } from './physics'
 
 export interface PlayerView {
@@ -19,7 +18,6 @@ export const PLAYER_COLORS: Record<number, string> = { 1: '#e74c3c', 2: '#3498db
 const BALL_CAP = 420
 const EXPECTED_BALLS = 300
 const PILE_FILL = 0.38
-const CLAW_Z = 0
 const GRASP_Y = -1.55
 const OPEN_ANGLE = 0.62
 
@@ -42,20 +40,57 @@ interface ClawRig {
   attachT: number
 }
 
+// A bright cream studio to reflect: satin balls should mirror a light room, never a dark one.
+function studioEnvironment() {
+  const env = new THREE.Scene()
+  const basic = (c: THREE.ColorRepresentation) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })
+  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 12, 20), basic('#efe6d6'))
+  room.position.y = 4
+  env.add(room)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), basic('#b8ad9b'))
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -1.9
+  env.add(floor)
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(12, 7), basic(new THREE.Color(4, 3.9, 3.6)))
+  ceiling.rotation.x = Math.PI / 2; ceiling.position.y = 9.8
+  env.add(ceiling)
+  for (const s of [-1, 1]) {
+    const box = new THREE.Mesh(new THREE.PlaneGeometry(6, 4), basic(new THREE.Color(1.8, 1.75, 1.65)))
+    box.position.set(s * 9.8, 4, -2); box.rotation.y = -s * Math.PI / 2
+    env.add(box)
+  }
+  return env
+}
+
 function ballMaterial(hex: string) {
   const c = new THREE.Color(hex)
   const hsl = { h: 0, s: 0, l: 0 }
   c.getHSL(hsl)
   if (hsl.s < 0.12 && hsl.l < 0.8) {
-    // Grey prizes render as brushed metal.
+    // Grey prizes render as satin silver, like anodised plastic rather than chrome.
     return new THREE.MeshPhysicalMaterial({
-      color: '#c9cdd3', metalness: 0.92, roughness: 0.4, envMapIntensity: 1.2,
-      clearcoat: 0.25, clearcoatRoughness: 0.3,
+      color: '#cfd2d6', metalness: 0.7, roughness: 0.44,
+      clearcoat: 0.3, clearcoatRoughness: 0.4,
     })
   }
   return new THREE.MeshPhysicalMaterial({
-    color: c, metalness: 0, roughness: 0.5, clearcoat: 0.45, clearcoatRoughness: 0.35,
+    color: c, metalness: 0, roughness: 0.55, clearcoat: 0.35, clearcoatRoughness: 0.4,
   })
+}
+
+// Flat claw arm in its local frame (x outward from the hub, y up): upper link,
+// elbow, long finger and an inward-hooked tip, extruded into a bevelled plate.
+function makeArmGeometry() {
+  const s = new THREE.Shape()
+  const pts: [number, number][] = [
+    [0, 0.1], [0.92, -0.2], [1.08, -0.42], [1.03, -2.02], [0.52, -2.42], [0.44, -2.26],
+    [0.85, -1.98], [0.87, -0.54], [0.78, -0.42], [0, -0.14],
+  ]
+  s.moveTo(...pts[0])
+  for (const p of pts.slice(1)) s.lineTo(...p)
+  s.closePath()
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 2 })
+  geo.translate(0, 0, -0.09)
+  return geo
 }
 
 function capsuleBetween(a: [number, number], b: [number, number], r: number, mat: THREE.Material) {
@@ -83,9 +118,10 @@ export class ClawScene {
   private palette: string[] = []
   private ballMeshes: THREE.InstancedMesh[] = []
   private rigs = new Map<number, ClawRig>()
-  private clawMat = new THREE.MeshStandardMaterial({ color: '#eceef1', metalness: 0.9, roughness: 0.24 })
+  private clawMat = new THREE.MeshStandardMaterial({ color: '#d8dadd', metalness: 0.8, roughness: 0.36 })
   private darkMetal = new THREE.MeshStandardMaterial({ color: '#8d9198', metalness: 0.95, roughness: 0.35 })
   private paintMat = new THREE.MeshStandardMaterial({ color: '#e6dfd2', metalness: 0.2, roughness: 0.55 })
+  private armGeo = makeArmGeometry()
   private shade = new THREE.Color()
   private prizes = new Map<number, number>()
   private pendingPrizes: PrizeView[] | null = null
@@ -107,20 +143,20 @@ export class ClawScene {
     this.renderer.shadowMap.type = THREE.PCFShadowMap
 
     const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
-    this.scene.environmentIntensity = 0.55
+    this.scene.environment = pmrem.fromScene(studioEnvironment(), 0.04).texture
+    this.scene.environmentIntensity = 0.85
     this.scene.background = new THREE.Color('#e9e3d8')
     pmrem.dispose()
 
-    this.scene.add(new THREE.HemisphereLight('#fff7ea', '#b9a684', 0.35))
-    this.sun = new THREE.DirectionalLight('#fff1dc', 2.6)
+    this.scene.add(new THREE.HemisphereLight('#fff7ea', '#c2b190', 0.45))
+    this.sun = new THREE.DirectionalLight('#fffaf2', 2.2)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.03
     this.sun.shadow.radius = 4
     this.scene.add(this.sun, this.sun.target)
-    this.lamp = new THREE.PointLight('#ffe6c0', 60, 0, 1.6)
+    this.lamp = new THREE.PointLight('#fff3e4', 60, 0, 1.6)
     this.scene.add(this.lamp)
     this.scene.add(this.box)
   }
@@ -169,6 +205,9 @@ export class ClawScene {
   }
 
   setPrizes(list: PrizeView[]) { this.pendingPrizes = list }
+
+  // The claw rail sits toward the glass so the claw is not hidden behind the front balls.
+  private clawZ() { return this.depth * 0.18 }
   setPlayers(list: PlayerView[]) { this.players = list }
 
   // ---------- layout ----------
@@ -200,8 +239,8 @@ export class ClawScene {
     const { bw, bh } = this
     const d = this.depth
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#f3ead9', roughness: 0.92, envMapIntensity: 0.4 })
-    const floorMat = new THREE.MeshStandardMaterial({ color: '#e7dcc6', roughness: 0.95, envMapIntensity: 0.3 })
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#f2ede4', roughness: 0.92, envMapIntensity: 0.4 })
+    const floorMat = new THREE.MeshStandardMaterial({ color: '#e6ded0', roughness: 0.95, envMapIntensity: 0.3 })
     const plane = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], rot: [number, number, number]) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
       m.position.set(...pos); m.rotation.set(...rot); m.receiveShadow = true
@@ -220,7 +259,7 @@ export class ClawScene {
 
     // Rail the claws ride on
     const rail = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.28, 0.5), this.paintMat)
-    rail.position.set(0, bh - 0.55, CLAW_Z); rail.castShadow = true
+    rail.position.set(0, bh - 0.55, this.clawZ()); rail.castShadow = true
     this.box.add(rail)
     for (const side of [-1, 1]) {
       const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, d), this.paintMat)
@@ -375,13 +414,13 @@ export class ClawScene {
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.4, 12), this.clawMat)
     rod.position.y = 1.25
     head.add(collar, rod)
-    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), 0.35)
-    const springMat = new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.35, clearcoat: 0.8, clearcoatRoughness: 0.2 })
-    const ringGeo = new THREE.TorusGeometry(0.36, 0.13, 12, 28)
-    for (let i = 0; i < 9; i++) {
+    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), 0.45)
+    const springMat = new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 })
+    const ringGeo = new THREE.TorusGeometry(0.34, 0.16, 14, 32)
+    for (let i = 0; i < 8; i++) {
       const ring = new THREE.Mesh(ringGeo, springMat)
       ring.rotation.x = Math.PI / 2
-      ring.position.y = 0.48 + i * 0.22
+      ring.position.y = 0.5 + i * 0.25
       ring.castShadow = true
       head.add(ring)
     }
@@ -404,13 +443,14 @@ export class ClawScene {
       pivot.rotation.y = Math.atan2(-dz, dx)
       const arm = new THREE.Group()
       pivot.add(arm)
-      arm.add(capsuleBetween([0, 0], [0.9, -0.5], 0.11, this.clawMat))
-      arm.add(capsuleBetween([0.9, -0.5], [0.72, -2.0], 0.1, this.clawMat))
-      arm.add(capsuleBetween([0.72, -2.0], [0.38, -2.28], 0.08, this.clawMat))
-      const knuckle = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), this.darkMetal)
-      knuckle.position.set(0.9, -0.5, 0)
-      arm.add(knuckle)
-      for (const [px, py] of [[0.9, -0.5], [0.81, -1.25], [0.72, -2.0], [0.42, -2.25]]) {
+      const plate = new THREE.Mesh(this.armGeo, this.clawMat)
+      plate.castShadow = true
+      arm.add(plate)
+      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 20), this.darkMetal)
+      hinge.rotation.x = Math.PI / 2
+      hinge.position.set(0.95, -0.34, 0)
+      arm.add(hinge, capsuleBetween([0.1, -0.78], [0.87, -0.86], 0.06, this.clawMat))
+      for (const [px, py] of [[0.95, -0.34], [0.95, -1.2], [0.94, -2.0], [0.5, -2.3]]) {
         const m = new THREE.Object3D(); m.position.set(px, py, 0); arm.add(m)
         colliderPoints.push({ obj: m, r: 0.2 })
       }
@@ -461,7 +501,7 @@ export class ClawScene {
 
       // Where the claw stops: just above the pile beneath it
       if (p.phase === 'descending') {
-        const surface = this.world.surfaceUnder(rig.x, CLAW_Z, 1.6)
+        const surface = this.world.surfaceUnder(rig.x, this.clawZ(), 1.6)
         const target = Math.min(topY - 0.5, surface + 1.25)
         rig.bottomY = rig.bottomY === null ? target : rig.bottomY + (target - rig.bottomY) * Math.min(1, dt * 6)
       } else if (p.phase === 'idle') {
@@ -470,7 +510,7 @@ export class ClawScene {
       const bottom = rig.bottomY ?? topY
       const headY = topY - (p.clawY / 100) * (topY - bottom)
 
-      rig.root.position.set(rig.x, railY, CLAW_Z)
+      rig.root.position.set(rig.x, railY, this.clawZ())
       rig.swing.rotation.z = rig.swingAngle
       rig.head.position.y = headY - railY
       const cableLen = railY - headY - 2.5 * 1.18
@@ -570,7 +610,7 @@ export class ClawScene {
       const near = 1 - d / reach
       occ += near * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.3 * Math.max(0, dz / d))
     }
-    let light = Math.max(0.42, 1 - 0.2 * occ)
+    let light = Math.max(0.55, 1 - 0.16 * occ)
     light *= 0.85 + 0.15 * (z + this.depth / 2) / this.depth
     return light
   }
