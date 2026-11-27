@@ -9,8 +9,8 @@ const RING_R = 26
 const RING_C = 2 * Math.PI * RING_R
 
 interface GameState { players: PlayerView[]; playerCount: number; queueLength: number }
-interface WinEvent { prize: PrizeView; score: number; slot: 1 | 2 | 3 }
-interface Chip { slot: number; score: number }
+interface WinEvent { prize: PrizeView; score: number; slot: 1 | 2 | 3; name?: string }
+interface Chip { slot: number; score: number; name: string }
 
 const INK = '#1d1a16'
 const MUTED = '#82776a'
@@ -86,7 +86,7 @@ export default function GameScreen() {
     socket.on('prizes', (list: PrizeView[]) => scene.setPrizes(list))
     socket.on('state', (s: GameState) => {
       scene.setPlayers(s.players)
-      const next = s.players.map(p => ({ slot: p.slot, score: p.score })).sort((a, b) => a.slot - b.slot)
+      const next = s.players.map(p => ({ slot: p.slot, score: p.score, name: p.name ?? `Joueur ${p.slot}` })).sort((a, b) => a.slot - b.slot)
       const key = JSON.stringify(next) + s.queueLength
       if (key !== chipKey) { chipKey = key; setChips(next); setQueue(s.queueLength) }
     })
@@ -154,7 +154,7 @@ export default function GameScreen() {
             animation: 'chipIn .4s ease-out', fontSize: 'clamp(12px, 1vw, 15px)',
           }}>
             <span style={{ width: 10, height: 10, borderRadius: '50%', background: PLAYER_COLORS[c.slot], boxShadow: `0 0 12px ${PLAYER_COLORS[c.slot]}` }} />
-            <span style={{ fontWeight: 600 }}>Joueur {c.slot}</span>
+            <span style={{ fontWeight: 600 }}>{c.name}</span>
             <span className="num" style={{ fontWeight: 700, background: INK, color: '#fff', borderRadius: 999, padding: '2px 9px', fontSize: '0.85em' }}>{c.score}</span>
           </div>
         ))}
@@ -203,7 +203,7 @@ export default function GameScreen() {
             background: `radial-gradient(circle at 32% 28%, #fff 0%, ${win.prize?.color ?? '#ccc'} 42%, rgba(0,0,0,0.25) 115%)`,
           }} />
           <div>
-            <div style={{ fontWeight: 800, fontSize: 20, letterSpacing: '-0.02em' }}>Joueur {win.slot} gagne !</div>
+            <div style={{ fontWeight: 800, fontSize: 20, letterSpacing: '-0.02em' }}>{win.name ?? `Joueur ${win.slot}`} gagne !</div>
             <div style={{ color: MUTED, fontSize: 13 }}><span className="num">{win.score}</span> balle{win.score > 1 ? 's' : ''} attrapée{win.score > 1 ? 's' : ''}</div>
           </div>
           <span style={{ width: 10, height: 10, borderRadius: '50%', background: PLAYER_COLORS[win.slot], marginLeft: 4 }} />

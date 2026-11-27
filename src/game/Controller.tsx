@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback, type CSSProperties, type ReactNode, type PointerEvent } from 'react'
 import { io, Socket } from 'socket.io-client'
+import Signup, { type Auth } from './Signup'
 
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
@@ -94,7 +95,31 @@ const CSS = `
 }
 `
 
+const STORE_KEY = 'claw.player'
+
+function readAuth(): Auth | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null')
+    return v && typeof v.token === 'string' && typeof v.firstName === 'string' ? v : null
+  } catch { return null }
+}
+function writeAuth(a: Auth | null) {
+  try {
+    if (a) localStorage.setItem(STORE_KEY, JSON.stringify(a))
+    else localStorage.removeItem(STORE_KEY)
+  } catch { /* private mode: the player signs up again next visit */ }
+}
+
+// Sign-up comes first; the pad only connects once the server has issued a token.
 export default function Controller() {
+  const [auth, setAuth] = useState<Auth | null>(readAuth)
+  if (!auth) return <Signup onDone={a => { writeAuth(a); setAuth(a) }} />
+  return <Pad auth={auth} onSignOut={() => { writeAuth(null); setAuth(null) }} />
+}
+
+function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
+  const signOutRef = useRef(onSignOut)
+  signOutRef.current = onSignOut
   const socketRef = useRef<Socket | null>(null)
   const slotRef = useRef<number | null>(null)
 
@@ -116,9 +141,10 @@ export default function Controller() {
   }, [])
 
   useEffect(() => {
-    const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'], query: { type: 'controller' } })
+    const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'], query: { type: 'controller', token: auth.token } })
     socketRef.current = socket
 
+    socket.on('auth_required', () => signOutRef.current())
     socket.on('disconnect', () => { setScreen('connecting'); setSlot(null); slotRef.current = null })
     socket.on('assigned', ({ slot: s }: { slot: number; color: string }) => {
       setSlot(s); slotRef.current = s
@@ -141,7 +167,7 @@ export default function Controller() {
       setTimeout(() => setWinColor(null), 2400)
     })
     return () => { socket.disconnect() }
-  }, [buzz])
+  }, [buzz, auth.token])
 
   const sendMove = useCallback((dir: 'left' | 'right' | 'stop') => {
     socketRef.current?.emit('move', { dir })
@@ -181,13 +207,13 @@ export default function Controller() {
       <div className="shell">
         <div className="top">
           <span><span className="led" style={{ background: accent, boxShadow: `0 0 10px ${accent}` }} />CLAW</span>
-          <span>{slot ? `JOUEUR ${slot}` : 'GLASS'}</span>
+          <span>{auth.firstName.toUpperCase()}</span>
         </div>
 
         <div className="screen">
           <ScreenContent
             screen={screen} phase={phase} score={score} timeLeft={timeLeft} urgency={urgency}
-            accent={accent} slot={slot} queuePosition={queuePosition} queueTotal={queueTotal}
+            accent={accent} name={auth.firstName} queuePosition={queuePosition} queueTotal={queueTotal}
             help={help} winColor={winColor}
           />
         </div>
@@ -246,7 +272,7 @@ export default function Controller() {
 
 interface ScreenProps {
   screen: Screen; phase: Phase; score: number; timeLeft: number; urgency: string
-  accent: string; slot: number | null; queuePosition: number; queueTotal: number
+  accent: string; name: string; queuePosition: number; queueTotal: number
   help: boolean; winColor: string | null
 }
 
@@ -323,7 +349,7 @@ function ScreenContent(p: ScreenProps) {
       <div style={{ position: 'absolute', top: 14, left: 16, right: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700 }}>
           <span style={{ width: 9, height: 9, borderRadius: '50%', background: p.accent, boxShadow: `0 0 10px ${p.accent}` }} />
-          JOUEUR {p.slot}
+          {p.name}
         </span>
         <span className="num" style={{ fontSize: 12, fontWeight: 700, background: 'rgba(255,255,255,.14)', borderRadius: 999, padding: '3px 10px' }}>
           {p.score} pt{p.score > 1 ? 's' : ''}

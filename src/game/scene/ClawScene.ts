@@ -16,6 +16,7 @@ export interface PlayerView {
   grabbedPrizeId: number | null
   score: number
   timeLeft: number
+  name?: string
 }
 export interface PrizeView { id: number; color: string; kind?: string; grabbed: boolean }
 export interface TimerAnchor { slot: number; x: number; y: number; timeLeft: number }

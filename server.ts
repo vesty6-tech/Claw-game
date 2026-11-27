@@ -3,6 +3,7 @@ import { createServer } from 'http'
 import { Server, Socket } from 'socket.io'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { register, findByToken, recordWin, exportCsv, adminKeyMatches, allowSignup } from './registrations'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -16,6 +17,8 @@ type Slot = 1 | 2 | 3
 
 interface Player {
   socketId: string
+  token: string
+  name: string
   slot: Slot
   clawX: number
   clawY: number
@@ -124,6 +127,7 @@ function getState() {
   return {
     players: [...players.values()].map(p => ({
       slot: p.slot,
+      name: p.name,
       clawX: p.clawX,
       clawY: p.clawY,
       phase: p.phase,
@@ -147,8 +151,11 @@ function broadcastQueuePositions() {
 }
 
 function assignSlot(socket: Socket, slot: Slot) {
+  const reg = findByToken(socket.data.token)
   players.set(socket.id, {
     socketId: socket.id,
+    token: socket.data.token,
+    name: reg?.firstName ?? `Joueur ${slot}`,
     slot,
     clawX: PLAYER_START_X[slot],
     clawY: 0,
@@ -241,7 +248,8 @@ setInterval(() => {
           if (player.grabbedPrizeId !== null) {
             const prize = prizes.find(p => p.id === player.grabbedPrizeId)
             player.score++
-            io.emit('win', { prize, score: player.score, slot: player.slot })
+            recordWin(player.token, prize)
+            io.emit('win', { prize, score: player.score, slot: player.slot, name: player.name })
             prizes = prizes.filter(p => p.id !== player.grabbedPrizeId)
             player.grabbedPrizeId = null
             broadcastPrizes()
@@ -279,6 +287,16 @@ io.on('connection', (socket: Socket) => {
     socket.emit('state', getState())
     return
   }
+
+  // Only phones that went through the sign-up form may play.
+  const reg = findByToken(socket.handshake.query.token)
+  if (!reg) {
+    socket.emit('auth_required')
+    socket.disconnect(true)
+    return
+  }
+  socket.data.token = reg.token
+  socket.emit('profile', { firstName: reg.firstName })
 
   const slot = getFreeSlot()
   if (slot) assignSlot(socket, slot)
@@ -321,6 +339,25 @@ io.on('connection', (socket: Socket) => {
     }
     io.emit('state', getState())
   })
+})
+
+// ---- API ----
+
+app.set('trust proxy', 1)
+app.use(express.json({ limit: '10kb' }))
+
+app.post('/api/register', (req, res) => {
+  if (!allowSignup(req.ip ?? '')) return res.status(429).json({ ok: false, error: 'Trop de tentatives, réessaie dans quelques minutes.' })
+  const result = register(req.body)
+  res.status(result.ok ? 200 : 400).json(result)
+})
+
+// Export of sign-ups and wins. Disabled unless ADMIN_TOKEN is set.
+app.get('/api/admin/players.csv', (req, res) => {
+  if (!adminKeyMatches(req.get('x-admin-token') ?? req.query.key)) return res.status(404).end()
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="inscrits.csv"')
+  res.send(exportCsv())
 })
 
 // ---- Static files ----
