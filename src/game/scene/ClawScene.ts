@@ -194,6 +194,46 @@ function makeArmGeometry() {
   return geo
 }
 
+// Roughness map for the glass: polished almost everywhere, a few soft hand smudges.
+// Three.js reads roughness from the green channel.
+function makeSmudgeTexture() {
+  const c = document.createElement('canvas')
+  c.width = 512; c.height = 512
+  const g = c.getContext('2d')!
+  g.fillStyle = 'rgb(8,8,8)'
+  g.fillRect(0, 0, 512, 512)
+  let seed = 7
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  for (let i = 0; i < 14; i++) {
+    const x = 60 + rand() * 392, y = 200 + rand() * 300, r = 18 + rand() * 46
+    const blob = g.createRadialGradient(x, y, 0, x, y, r)
+    blob.addColorStop(0, 'rgba(90,90,90,0.55)')
+    blob.addColorStop(1, 'rgba(90,90,90,0)')
+    g.fillStyle = blob
+    g.beginPath(); g.ellipse(x, y, r, r * 0.7, rand() * Math.PI, 0, Math.PI * 2); g.fill()
+  }
+  return new THREE.CanvasTexture(c)
+}
+
+// Two soft diagonal light streaks, the classic cue that there is a pane in front.
+function makeGlareTexture() {
+  const c = document.createElement('canvas')
+  c.width = 1024; c.height = 512
+  const g = c.getContext('2d')!
+  g.translate(512, 256); g.rotate(-0.95); g.translate(-512, -256)
+  for (const [x, w, a] of [[260, 120, 0.13], [420, 30, 0.2], [500, 12, 0.16], [840, 170, 0.07]] as const) {
+    const grad = g.createLinearGradient(x - w, 0, x + w, 0)
+    grad.addColorStop(0, 'rgba(255,255,255,0)')
+    grad.addColorStop(0.5, `rgba(255,255,255,${a})`)
+    grad.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = grad
+    g.fillRect(x - w, -600, w * 2, 1800)
+  }
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
 function capsuleBetween(a: [number, number], b: [number, number], r: number, mat: THREE.Material) {
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const len = Math.hypot(dx, dy)
@@ -235,6 +275,14 @@ export class ClawScene {
   private bokeh: BokehPass
   private bloom: UnrealBloomPass
   private finish: ShaderPass
+  private glass: THREE.Mesh | null = null
+  private glare: THREE.Mesh | null = null
+  private glareTex = makeGlareTexture()
+  private glassMat = new THREE.MeshPhysicalMaterial({
+    color: '#ffffff', metalness: 0, roughness: 1, roughnessMap: makeSmudgeTexture(),
+    transmission: 1, thickness: 0.04, ior: 1.5, envMapIntensity: 0.8,
+    attenuationColor: new THREE.Color('#f4f0ff'), attenuationDistance: 8,
+  })
   private focus = 30
   private time = 0
   private camBase = new THREE.Vector3()
@@ -286,6 +334,15 @@ export class ClawScene {
     this.composer.addPass(new RenderPass(this.scene, this.camera))
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 30, aperture: 0.0005, maxblur: 0.005 })
     this.composer.addPass(this.bokeh)
+    // The glass must not count as the nearest surface in the depth pass, or everything
+    // behind it would be treated as out of focus.
+    const renderBokeh = this.bokeh.render.bind(this.bokeh)
+    this.bokeh.render = (...args: Parameters<BokehPass['render']>) => {
+      const hidden = [this.glass, this.glare].filter((m): m is THREE.Mesh => m !== null)
+      hidden.forEach(m => { m.visible = false })
+      renderBokeh(...args)
+      hidden.forEach(m => { m.visible = true })
+    }
     // Only the neon edges and specular glints exceed the threshold, so only they glow.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.25, 1.3)
     this.composer.addPass(this.bloom)
@@ -447,6 +504,21 @@ export class ClawScene {
     frame.position.z = d / 2
     frame.receiveShadow = true
     this.box.add(frame)
+    // Front glass: real transmission, so it bends nothing but reflects the neon and the
+    // cyan floor light at grazing angles. Faint smudges break up the reflections.
+    const glass = new THREE.Mesh(new THREE.PlaneGeometry(bw, bh), this.glassMat)
+    glass.position.set(0, bh / 2, d / 2 + 0.55)
+    this.box.add(glass)
+    this.glass = glass
+    const glare = new THREE.Mesh(
+      new THREE.PlaneGeometry(bw, bh),
+      new THREE.MeshBasicMaterial({ map: this.glareTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }),
+    )
+    glare.position.set(0, bh / 2, d / 2 + 0.56)
+    glare.renderOrder = 10
+    this.box.add(glare)
+    this.glare = glare
+
     // Thin neon line on the outer lip of the frame
     const lip = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.35, 2.3) })
     const z = d / 2 + FRAME_DEPTH
@@ -808,6 +880,11 @@ export class ClawScene {
     this.quality--
     if (this.quality === 1) {
       this.bokeh.enabled = false
+      // Transmission costs a second scene render; a faint transparent pane looks close enough.
+      this.glassMat.transmission = 0
+      this.glassMat.transparent = true
+      this.glassMat.opacity = 0.1
+      this.glassMat.needsUpdate = true
       this.renderer.setPixelRatio(1)
       this.composer.setPixelRatio(1)
     }

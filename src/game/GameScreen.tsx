@@ -23,10 +23,12 @@ const glass: CSSProperties = {
 }
 
 const bubble: CSSProperties = {
-  background: 'rgba(255, 255, 255, 0.94)', color: INK, borderRadius: 'clamp(10px, 1vw, 16px)',
+  background: 'linear-gradient(160deg, rgba(255,255,255,0.72), rgba(255,255,255,0.42))', color: INK, borderRadius: 'clamp(10px, 1vw, 16px)',
+  backdropFilter: 'blur(16px) saturate(180%)', WebkitBackdropFilter: 'blur(16px) saturate(180%)',
+  border: '1px solid rgba(255, 255, 255, 0.75)',
   padding: 'clamp(7px, 0.8vw, 12px) clamp(10px, 1.2vw, 18px)', textAlign: 'center',
   fontSize: 'clamp(11px, 0.95vw, 15px)', fontWeight: 600, lineHeight: 1.35, whiteSpace: 'nowrap',
-  boxShadow: '0 10px 30px rgba(40, 10, 80, 0.35)',
+  boxShadow: '0 10px 30px rgba(40, 10, 80, 0.3), inset 0 1px 0 rgba(255,255,255,0.9)',
 }
 
 function urgency(t: number) {
@@ -180,10 +182,13 @@ export default function GameScreen() {
           <div style={bubble}>Jusqu'à 3 joueurs · sans appli<br />Attrapez une balle, gagnez un cadeau</div>
         </div>
         <div style={{
-          background: 'rgba(255,255,255,0.96)', borderRadius: 'clamp(12px, 1.4vw, 20px)', padding: 'clamp(8px, 0.9vw, 14px)',
-          boxShadow: '0 16px 50px rgba(40, 10, 80, 0.45), 0 0 0 1px rgba(255,255,255,0.6)',
+          background: 'linear-gradient(160deg, rgba(255,255,255,0.55), rgba(255,255,255,0.25))', borderRadius: 'clamp(14px, 1.6vw, 24px)', padding: 'clamp(7px, 0.8vw, 12px)',
+          backdropFilter: 'blur(18px) saturate(180%)', WebkitBackdropFilter: 'blur(18px) saturate(180%)', border: '1px solid rgba(255,255,255,0.7)',
+          boxShadow: '0 16px 50px rgba(40, 10, 80, 0.4), inset 0 1px 0 rgba(255,255,255,0.9)',
         }}>
-          {qr && <img src={qr} alt="QR code pour jouer" style={{ width: 'clamp(84px, 9vw, 150px)', height: 'clamp(84px, 9vw, 150px)', display: 'block' }} />}
+          <div style={{ background: '#fff', borderRadius: 'clamp(8px, 1vw, 14px)', padding: 'clamp(6px, 0.6vw, 10px)' }}>
+            {qr && <img src={qr} alt="QR code pour jouer" style={{ width: 'clamp(80px, 8.5vw, 142px)', height: 'clamp(80px, 8.5vw, 142px)', display: 'block' }} />}
+          </div>
         </div>
       </div>
 
