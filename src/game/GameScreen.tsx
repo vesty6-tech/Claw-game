@@ -6,14 +6,9 @@ const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.locati
 const TURN_DURATION = 25
 
 const PLAYER_COLORS: Record<number, string> = {
-  1: '#e74c3c',
-  2: '#3498db',
-  3: '#2ecc71',
-}
-const PLAYER_NAMES: Record<number, string> = {
-  1: 'J1',
-  2: 'J2',
-  3: 'J3',
+  1: '#ff3344',
+  2: '#3388ff',
+  3: '#33ff88',
 }
 
 interface PlayerState {
@@ -47,138 +42,128 @@ interface WinEvent {
   slot: 1 | 2 | 3
 }
 
-// ---- Drawing helpers ----
+// ---- Color helpers ----
 
-function drawBall(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+function lighten(hex: string, a: number) {
+  const parse = (h: string) => {
+    if (h.startsWith('rgb')) { const m = h.match(/\d+/g)!; return [+m[0], +m[1], +m[2]] }
+    return [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)]
+  }
+  const [r,g,b] = parse(hex)
+  return `rgb(${Math.min(255,r+a)},${Math.min(255,g+a)},${Math.min(255,b+a)})`
+}
+
+function darken(hex: string, a: number) {
+  const parse = (h: string) => {
+    if (h.startsWith('rgb')) { const m = h.match(/\d+/g)!; return [+m[0], +m[1], +m[2]] }
+    return [parseInt(h.slice(1,3),16), parseInt(h.slice(3,5),16), parseInt(h.slice(5,7),16)]
+  }
+  const [r,g,b] = parse(hex)
+  return `rgb(${Math.max(0,r-a)},${Math.max(0,g-a)},${Math.max(0,b-a)})`
+}
+
+// ---- Particle system ----
+
+interface Particle { x: number; y: number; vy: number; size: number; opacity: number }
+
+function initParticles(n: number): Particle[] {
+  return Array.from({length: n}, () => ({
+    x: Math.random() * 100,
+    y: Math.random() * 100,
+    vy: -(0.015 + Math.random() * 0.025),
+    size: 0.6 + Math.random() * 1.2,
+    opacity: 0.06 + Math.random() * 0.14,
+  }))
+}
+
+// ---- Shared mutable time for light shimmer ----
+
+let _time = 0
+
+// ---- Drawing functions ----
+
+function drawBall3D(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string) {
+  const hx = Math.cos(_time * 0.4) * 0.3
+  const hy = -0.38 + Math.sin(_time * 0.25) * 0.04
+
   ctx.save()
-  ctx.shadowColor = 'rgba(0,0,0,0.15)'
-  ctx.shadowBlur = r * 0.6
-  ctx.shadowOffsetY = r * 0.25
-  const grad = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.05, x, y, r)
-  grad.addColorStop(0, lighten(color, 55))
-  grad.addColorStop(0.4, color)
-  grad.addColorStop(1, darken(color, 40))
+  ctx.shadowColor = 'rgba(0,0,0,0.95)'
+  ctx.shadowBlur = r * 2.2
+  ctx.shadowOffsetY = r * 0.55
+
+  const grad = ctx.createRadialGradient(
+    x + hx * r, y + hy * r, r * 0.04,
+    x + r * 0.12, y + r * 0.18, r
+  )
+  grad.addColorStop(0, lighten(color, 85))
+  grad.addColorStop(0.28, lighten(color, 28))
+  grad.addColorStop(0.65, color)
+  grad.addColorStop(1, darken(color, 85))
   ctx.fillStyle = grad
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
-  const spec = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, 0, x - r * 0.3, y - r * 0.35, r * 0.5)
-  spec.addColorStop(0, 'rgba(255,255,255,0.72)')
-  spec.addColorStop(1, 'rgba(255,255,255,0)')
-  ctx.fillStyle = spec
+
+  const sx = x + hx * r * 0.85, sy = y + hy * r * 0.85
+  const s1 = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 0.52)
+  s1.addColorStop(0, 'rgba(255,255,255,0.95)')
+  s1.addColorStop(0.35, 'rgba(255,255,255,0.35)')
+  s1.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = s1
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+
+  const s2 = ctx.createRadialGradient(x + r*0.28, y - r*0.18, 0, x + r*0.28, y - r*0.18, r * 0.17)
+  s2.addColorStop(0, 'rgba(255,255,255,0.65)')
+  s2.addColorStop(1, 'rgba(255,255,255,0)')
+  ctx.fillStyle = s2
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+
+  const rim = ctx.createRadialGradient(x, y, r * 0.62, x, y, r)
+  rim.addColorStop(0, 'rgba(100,140,255,0)')
+  rim.addColorStop(0.82, 'rgba(100,140,255,0)')
+  rim.addColorStop(1, 'rgba(100,140,255,0.22)')
+  ctx.fillStyle = rim
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
   ctx.fill()
 }
 
-function lighten(hex: string, a: number) {
-  const r = Math.min(255, parseInt(hex.slice(1, 3), 16) + a)
-  const g = Math.min(255, parseInt(hex.slice(3, 5), 16) + a)
-  const b = Math.min(255, parseInt(hex.slice(5, 7), 16) + a)
-  return `rgb(${r},${g},${b})`
-}
-function darken(hex: string, a: number) {
-  const r = Math.max(0, parseInt(hex.slice(1, 3), 16) - a)
-  const g = Math.max(0, parseInt(hex.slice(3, 5), 16) - a)
-  const b = Math.max(0, parseInt(hex.slice(5, 7), 16) - a)
-  return `rgb(${r},${g},${b})`
-}
-
-function drawSpring(ctx: CanvasRenderingContext2D, cx: number, topY: number, rings: number) {
-  const rh = 7, rx = 7
+function drawMetallicSpring(ctx: CanvasRenderingContext2D, cx: number, topY: number, rings: number, sc: number) {
+  const rh = 7 * sc, rx = 8 * sc
   for (let i = 0; i < rings; i++) {
     const y = topY + i * rh + rh / 2
     ctx.beginPath()
-    ctx.ellipse(cx, y, rx, rh * 0.4, 0, Math.PI, 0, true)
-    ctx.strokeStyle = '#7aad28'
-    ctx.lineWidth = 2
+    ctx.ellipse(cx, y, rx, rh * 0.45, 0, Math.PI, 0, true)
+    ctx.strokeStyle = '#111'
+    ctx.lineWidth = 2.8 * sc
+    ctx.stroke()
+    const sg = ctx.createLinearGradient(cx - rx, y, cx + rx, y)
+    sg.addColorStop(0, '#222')
+    sg.addColorStop(0.25, '#888')
+    sg.addColorStop(0.5, '#e8e8e8')
+    sg.addColorStop(0.75, '#777')
+    sg.addColorStop(1, '#1a1a1a')
+    ctx.beginPath()
+    ctx.ellipse(cx, y, rx, rh * 0.45, 0, 0, Math.PI, false)
+    ctx.strokeStyle = sg
+    ctx.lineWidth = 3.2 * sc
     ctx.stroke()
     ctx.beginPath()
-    ctx.ellipse(cx, y, rx, rh * 0.4, 0, 0, Math.PI, false)
-    ctx.strokeStyle = '#b5d44a'
-    ctx.lineWidth = 2.5
+    ctx.ellipse(cx - rx * 0.22, y, rx * 0.33, rh * 0.28, 0, 0, Math.PI * 0.65, false)
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)'
+    ctx.lineWidth = 1.4 * sc
     ctx.stroke()
   }
-}
-
-function drawClaw(
-  ctx: CanvasRenderingContext2D,
-  cx: number, cy: number,
-  cableTopY: number,
-  hasGrab: boolean,
-  playerColor: string,
-  W: number
-) {
-  const sc = W / 500
-  const springLen = 46 * sc
-  const springTopY = cy - springLen
-  const prongLen = 30 * sc
-  const spread = hasGrab ? 7 * sc : 16 * sc
-
-  // Cable (player color)
-  ctx.beginPath()
-  ctx.moveTo(cx, cableTopY)
-  ctx.lineTo(cx, springTopY)
-  ctx.strokeStyle = playerColor
-  ctx.lineWidth = 2
-  ctx.globalAlpha = 0.7
-  ctx.stroke()
-  ctx.globalAlpha = 1
-
-  // Spring
-  drawSpring(ctx, cx, springTopY, 6)
-
-  // Connector block
-  const bw = 13 * sc, bh = 9 * sc
-  ctx.fillStyle = '#c8d0d8'
-  ctx.fillRect(cx - bw / 2, cy, bw, bh)
-
-  // 4 prongs
-  const offsets = [-spread * 1.2, -spread * 0.4, spread * 0.4, spread * 1.2]
-  ctx.lineWidth = 2.5 * sc
-  ctx.lineCap = 'round'
-  for (const off of offsets) {
-    const tipX = cx + off * 0.3
-    ctx.beginPath()
-    ctx.moveTo(cx + off * 0.3, cy + bh)
-    ctx.bezierCurveTo(
-      cx + off, cy + bh + prongLen * 0.4,
-      cx + off, cy + bh + prongLen * 0.75,
-      tipX, cy + bh + prongLen
-    )
-    ctx.strokeStyle = '#a8b4be'
-    ctx.stroke()
-  }
-
-  // Player color dot on claw head
-  ctx.beginPath()
-  ctx.arc(cx, cy + bh / 2, 4 * sc, 0, Math.PI * 2)
-  ctx.fillStyle = playerColor
-  ctx.fill()
-}
-
-function drawMachineFrame(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  // Shadow
-  ctx.save()
-  ctx.shadowColor = 'rgba(0,0,0,0.1)'
-  ctx.shadowBlur = 18
-  ctx.shadowOffsetY = 6
-  ctx.fillStyle = '#fff'
-  rrect(ctx, x, y, w, h, 10)
-  ctx.fill()
-  ctx.restore()
-  // Border
-  ctx.strokeStyle = '#e0dbd4'
-  ctx.lineWidth = 1.5
-  rrect(ctx, x, y, w, h, 10)
-  ctx.stroke()
 }
 
 function rrect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.lineTo(x + w - r, y)
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y)
   ctx.quadraticCurveTo(x + w, y, x + w, y + r)
   ctx.lineTo(x + w, y + h - r)
   ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
@@ -189,6 +174,132 @@ function rrect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h
   ctx.closePath()
 }
 
+function drawMetallicClaw(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number, cableTopY: number,
+  hasGrab: boolean, playerColor: string, W: number
+) {
+  const sc = W / 700
+  const springLen = 50 * sc
+  const springTopY = cy - springLen
+  const prongLen = 36 * sc
+  const spread = hasGrab ? 6 * sc : 20 * sc
+
+  const cg = ctx.createLinearGradient(cx - 4*sc, 0, cx + 4*sc, 0)
+  cg.addColorStop(0, '#0a0a0a')
+  cg.addColorStop(0.3, '#666')
+  cg.addColorStop(0.5, '#ccc')
+  cg.addColorStop(0.7, '#555')
+  cg.addColorStop(1, '#0a0a0a')
+  ctx.beginPath()
+  ctx.moveTo(cx, cableTopY)
+  ctx.lineTo(cx, springTopY)
+  ctx.strokeStyle = cg
+  ctx.lineWidth = 4 * sc
+  ctx.stroke()
+
+  drawMetallicSpring(ctx, cx, springTopY, 6, sc)
+
+  const bw = 20 * sc, bh = 14 * sc
+  const bx = cx - bw / 2, by = cy
+  const bg = ctx.createLinearGradient(bx, by, bx + bw, by + bh)
+  bg.addColorStop(0, '#1a1a1a')
+  bg.addColorStop(0.2, '#777')
+  bg.addColorStop(0.45, '#e0e0e0')
+  bg.addColorStop(0.75, '#666')
+  bg.addColorStop(1, '#111')
+  ctx.fillStyle = bg
+  rrect(ctx, bx, by, bw, bh, 2 * sc)
+  ctx.fill()
+  ctx.fillStyle = 'rgba(255,255,255,0.4)'
+  ctx.fillRect(bx + sc, by + sc, bw - 2*sc, 2.5*sc)
+  ctx.fillStyle = 'rgba(0,0,0,0.5)'
+  ctx.fillRect(bx + sc, by + bh - 2.5*sc, bw - 2*sc, 2.5*sc)
+
+  const offsets = [-spread * 1.2, -spread * 0.4, spread * 0.4, spread * 1.2]
+  for (const off of offsets) {
+    const startX = cx + off * 0.3
+    const tipX = cx + off * 0.2
+    const pg = ctx.createLinearGradient(startX - 4*sc, 0, startX + 4*sc, 0)
+    pg.addColorStop(0, '#0d0d0d')
+    pg.addColorStop(0.25, '#5a5a5a')
+    pg.addColorStop(0.5, '#d8d8d8')
+    pg.addColorStop(0.75, '#484848')
+    pg.addColorStop(1, '#0d0d0d')
+    ctx.beginPath()
+    ctx.moveTo(startX, cy + bh)
+    ctx.bezierCurveTo(cx + off, cy + bh + prongLen * 0.4, cx + off, cy + bh + prongLen * 0.75, tipX, cy + bh + prongLen)
+    ctx.strokeStyle = pg
+    ctx.lineWidth = 5 * sc
+    ctx.lineCap = 'round'
+    ctx.stroke()
+    ctx.beginPath()
+    ctx.moveTo(startX, cy + bh)
+    ctx.bezierCurveTo(cx + off - sc, cy + bh + prongLen * 0.4, cx + off - sc, cy + bh + prongLen * 0.75, tipX - 0.5*sc, cy + bh + prongLen)
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'
+    ctx.lineWidth = 1.8 * sc
+    ctx.stroke()
+  }
+
+  ctx.save()
+  ctx.shadowColor = playerColor
+  ctx.shadowBlur = 14 * sc
+  ctx.beginPath()
+  ctx.arc(cx, cy + bh / 2, 5.5 * sc, 0, Math.PI * 2)
+  ctx.fillStyle = playerColor
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawTimerRing(
+  ctx: CanvasRenderingContext2D,
+  cx: number, cy: number,
+  tl: number, playerColor: string, sc: number
+) {
+  const r = 18 * sc
+  const frac = Math.max(0, tl / TURN_DURATION)
+  const col = tl > 10 ? '#44dd66' : tl > 5 ? '#ffaa22' : '#ff2233'
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, r + 2*sc, 0, Math.PI * 2)
+  ctx.fillStyle = 'rgba(0,0,0,0.6)'
+  ctx.fill()
+
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'
+  ctx.lineWidth = 3.5 * sc
+  ctx.stroke()
+
+  if (frac > 0) {
+    ctx.save()
+    ctx.shadowColor = col
+    ctx.shadowBlur = 8 * sc
+    ctx.beginPath()
+    ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2)
+    ctx.strokeStyle = col
+    ctx.lineWidth = 3.5 * sc
+    ctx.lineCap = 'round'
+    ctx.stroke()
+    ctx.restore()
+  }
+
+  ctx.fillStyle = tl <= 5 ? '#ff2233' : 'rgba(255,255,255,0.9)'
+  ctx.font = `900 ${Math.round(13 * sc)}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(`${tl}`, cx, cy + 0.5*sc)
+
+  ctx.save()
+  ctx.shadowColor = playerColor
+  ctx.shadowBlur = 6 * sc
+  ctx.beginPath()
+  ctx.arc(cx, cy - r - 7*sc, 4*sc, 0, Math.PI * 2)
+  ctx.fillStyle = playerColor
+  ctx.fill()
+  ctx.restore()
+}
+
 // ---- Component ----
 
 export default function GameScreen() {
@@ -196,11 +307,9 @@ export default function GameScreen() {
   const stateRef = useRef<GameState | null>(null)
   const rafRef = useRef<number>(0)
   const qrCanvasRef = useRef<HTMLCanvasElement>(null)
+  const particlesRef = useRef<Particle[]>(initParticles(28))
 
   const [winEvent, setWinEvent] = useState<WinEvent | null>(null)
-  const [scores, setScores] = useState<Record<number, number>>({})
-  const [playerCount, setPlayerCount] = useState(0)
-  const [queueLength, setQueueLength] = useState(0)
   const [controllerUrl, setControllerUrl] = useState('')
 
   useEffect(() => {
@@ -213,8 +322,8 @@ export default function GameScreen() {
   useEffect(() => {
     if (!controllerUrl || !qrCanvasRef.current) return
     QRCode.toCanvas(qrCanvasRef.current, controllerUrl, {
-      width: 90, margin: 1,
-      color: { dark: '#333', light: '#fff' },
+      width: 80, margin: 1,
+      color: { dark: '#ffffff', light: '#00000000' },
     })
   }, [controllerUrl])
 
@@ -223,14 +332,7 @@ export default function GameScreen() {
       transports: ['websocket', 'polling'],
       query: { type: 'screen' },
     })
-    socket.on('state', (s: GameState) => {
-      stateRef.current = s
-      setPlayerCount(s.playerCount)
-      setQueueLength(s.queueLength ?? 0)
-      const sc: Record<number, number> = {}
-      s.players.forEach(p => { sc[p.slot] = p.score })
-      setScores(sc)
-    })
+    socket.on('state', (s: GameState) => { stateRef.current = s })
     socket.on('win', (ev: WinEvent) => {
       setWinEvent(ev)
       setTimeout(() => setWinEvent(null), 2800)
@@ -240,108 +342,146 @@ export default function GameScreen() {
 
   const render = useCallback(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas) { rafRef.current = requestAnimationFrame(render); return }
     const ctx = canvas.getContext('2d')
-    if (!ctx) return
+    if (!ctx) { rafRef.current = requestAnimationFrame(render); return }
     const W = canvas.width, H = canvas.height
     const s = stateRef.current
 
+    _time += 0.016
+
+    const fW = W * 0.038
+    const mechH = H * 0.075
+    const floorH = H * 0.07
+    const gX = fW
+    const gW = W - fW * 2
+    const gY = mechH
+    const gH = H - mechH - floorH
+    const railY = mechH * 0.5
+    const sc = W / 700
+
     // Background
-    ctx.fillStyle = '#f4f0eb'
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H)
+    bgGrad.addColorStop(0, '#080814')
+    bgGrad.addColorStop(0.5, '#06060f')
+    bgGrad.addColorStop(1, '#030308')
+    ctx.fillStyle = bgGrad
     ctx.fillRect(0, 0, W, H)
 
-    const mX = W * 0.06, mW = W * 0.88
-    const mY = H * 0.02, mH = H * 0.90
-    const gX = mX + 1, gW = mW - 2
-    const gY = mY + 50, gH = mH - 60
+    const topL = ctx.createRadialGradient(W/2, 0, 0, W/2, 0, W * 0.65)
+    topL.addColorStop(0, 'rgba(70,90,200,0.09)')
+    topL.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = topL
+    ctx.fillRect(0, 0, W, H)
 
-    drawMachineFrame(ctx, mX, mY, mW, mH)
+    // Frame sides
+    const lf = ctx.createLinearGradient(0, 0, fW, 0)
+    lf.addColorStop(0, '#1c1c35'); lf.addColorStop(1, '#0d0d20')
+    ctx.fillStyle = lf; ctx.fillRect(0, 0, fW, H)
+    const rf = ctx.createLinearGradient(W - fW, 0, W, 0)
+    rf.addColorStop(0, '#0d0d20'); rf.addColorStop(1, '#1c1c35')
+    ctx.fillStyle = rf; ctx.fillRect(W - fW, 0, fW, H)
 
-    // Interior
-    ctx.fillStyle = '#faf6f0'
-    ctx.fillRect(gX, gY, gW, gH)
-
-    // Top mechanism header
-    ctx.fillStyle = '#f0ece6'
-    ctx.fillRect(mX, mY, mW, 50)
-    ctx.strokeStyle = '#e0dbd4'
-    ctx.lineWidth = 1
+    // Frame edge glow
+    ctx.save()
+    ctx.shadowColor = 'rgba(80,100,255,0.6)'
+    ctx.shadowBlur = 8
+    ctx.strokeStyle = 'rgba(80,110,255,0.4)'
+    ctx.lineWidth = 1.5
     ctx.beginPath()
-    ctx.moveTo(mX, mY + 50)
-    ctx.lineTo(mX + mW, mY + 50)
+    ctx.moveTo(fW, mechH); ctx.lineTo(fW, H - floorH)
+    ctx.moveTo(W - fW, mechH); ctx.lineTo(W - fW, H - floorH)
     ctx.stroke()
+    ctx.restore()
+
+    // Glass reflections on sides
+    const lg = ctx.createLinearGradient(fW, 0, fW + W * 0.07, 0)
+    lg.addColorStop(0, 'rgba(100,120,255,0.055)'); lg.addColorStop(1, 'rgba(0,0,0,0)')
+    ctx.fillStyle = lg; ctx.fillRect(fW, mechH, W * 0.07, gH)
+    const rg2 = ctx.createLinearGradient(W - fW - W * 0.07, 0, W - fW, 0)
+    rg2.addColorStop(0, 'rgba(0,0,0,0)'); rg2.addColorStop(1, 'rgba(100,120,255,0.055)')
+    ctx.fillStyle = rg2; ctx.fillRect(W - fW - W * 0.07, mechH, W * 0.07, gH)
+
+    // Top mechanism bar
+    const mechGrad = ctx.createLinearGradient(0, 0, 0, mechH)
+    mechGrad.addColorStop(0, '#1a1a30'); mechGrad.addColorStop(1, '#0a0a18')
+    ctx.fillStyle = mechGrad; ctx.fillRect(0, 0, W, mechH)
+    ctx.save()
+    ctx.shadowColor = 'rgba(80,100,255,0.5)'
+    ctx.shadowBlur = 6
+    ctx.strokeStyle = 'rgba(80,110,255,0.35)'
+    ctx.lineWidth = 1.5
+    ctx.beginPath(); ctx.moveTo(fW, mechH); ctx.lineTo(W - fW, mechH); ctx.stroke()
+    ctx.restore()
+
+    // Floor
+    const floorGrad = ctx.createLinearGradient(0, H - floorH, 0, H)
+    floorGrad.addColorStop(0, '#080812'); floorGrad.addColorStop(1, '#040408')
+    ctx.fillStyle = floorGrad; ctx.fillRect(fW, H - floorH, gW, floorH)
+    ctx.save()
+    ctx.shadowColor = 'rgba(80,100,255,0.4)'
+    ctx.shadowBlur = 5
+    ctx.strokeStyle = 'rgba(80,110,255,0.25)'
+    ctx.lineWidth = 1
+    ctx.beginPath(); ctx.moveTo(fW, H - floorH); ctx.lineTo(W - fW, H - floorH); ctx.stroke()
+    ctx.restore()
+
+    // Particles
+    for (const p of particlesRef.current) {
+      p.y += p.vy
+      if (p.y < 0) p.y = 100
+      const px = gX + (p.x / 100) * gW
+      const py = gY + (p.y / 100) * gH
+      ctx.beginPath()
+      ctx.arc(px, py, p.size, 0, Math.PI * 2)
+      ctx.fillStyle = `rgba(150,170,255,${p.opacity})`
+      ctx.fill()
+    }
 
     if (s) {
-      const ballR = Math.max(13, gW * 0.052)
+      const ballR = Math.max(14, Math.min(26, gW * 0.048))
 
-      // Draw prizes
       s.prizes.forEach(prize => {
         if (prize.grabbed) return
-        // Check if being held by a player
-        const holder = s.players.find(p => p.grabbedPrizeId === prize.id)
-        if (holder) return // drawn with claw below
+        if (s.players.find(p => p.grabbedPrizeId === prize.id)) return
         const px = gX + (prize.x / 100) * gW
         const py = gY + (prize.y / 100) * gH
-        drawBall(ctx, px, py, ballR, prize.color)
+        drawBall3D(ctx, px, py, ballR, prize.color)
       })
 
-      // Draw all 3 claw slots (rail guide lines)
-      const railY = mY + 15
-      ctx.strokeStyle = 'rgba(0,0,0,0.06)'
-      ctx.lineWidth = 1
-      ctx.setLineDash([4, 4])
-      for (const slot of [1, 2, 3] as const) {
-        const startX = gX + (slot === 1 ? 0.2 : slot === 2 ? 0.5 : 0.8) * gW
-        ctx.beginPath()
-        ctx.moveTo(startX, railY)
-        ctx.lineTo(startX, gY + gH)
-        ctx.stroke()
-      }
-      ctx.setLineDash([])
-
-      // Draw each player's claw
       s.players.forEach(player => {
         const color = PLAYER_COLORS[player.slot]
         const clawPixelX = gX + (player.clawX / 100) * gW
         const descentMax = gH * 0.72
-        const clawPixelY = gY + 15 + (player.clawY / 100) * descentMax
+        const clawPixelY = gY + 15 * sc + (player.clawY / 100) * descentMax
         const hasGrab = player.grabbedPrizeId !== null
 
-        drawClaw(ctx, clawPixelX, clawPixelY, railY, hasGrab, color, W)
+        drawMetallicClaw(ctx, clawPixelX, clawPixelY, railY, hasGrab, color, W)
 
-        // Draw prize held by this claw
         if (hasGrab) {
           const prize = s.prizes.find(p => p.id === player.grabbedPrizeId)
-          if (prize) {
-            drawBall(ctx, clawPixelX, clawPixelY + 44 * (W / 500), ballR, prize.color)
-          }
+          if (prize) drawBall3D(ctx, clawPixelX, clawPixelY + 48 * sc, ballR, prize.color)
         }
 
-        // Timer badge at top of glass column
         const tl = player.timeLeft ?? TURN_DURATION
-        const badgeColor = tl > 10 ? '#27ae60' : tl > 5 ? '#e67e22' : '#e74c3c'
-        const tw = 38, th = 22
-        const bx = clawPixelX - tw / 2
-        const by = gY + 4
-        ctx.fillStyle = badgeColor
-        rrect(ctx, bx, by, tw, th, 6)
-        ctx.fill()
-        ctx.fillStyle = '#fff'
-        ctx.font = `bold ${13}px sans-serif`
-        ctx.textAlign = 'center'
-        ctx.textBaseline = 'middle'
-        ctx.fillText(`${tl}s`, clawPixelX, by + th / 2)
+        drawTimerRing(ctx, clawPixelX, gY + 28 * sc, tl, color, sc)
       })
 
-      // "Waiting" if no players
       if (s.players.length === 0) {
-        ctx.fillStyle = '#bbb'
-        ctx.font = `${W * 0.022}px sans-serif`
+        ctx.fillStyle = 'rgba(255,255,255,0.15)'
+        ctx.font = `${W * 0.018}px sans-serif`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText('En attente de joueurs…', W / 2, gY + gH / 2)
+        ctx.fillText('EN ATTENTE DE JOUEURS', W / 2, gY + gH / 2)
       }
     }
+
+    // Vignette
+    const vig = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.28, W/2, H/2, Math.max(W,H)*0.75)
+    vig.addColorStop(0, 'rgba(0,0,0,0)')
+    vig.addColorStop(1, 'rgba(0,0,0,0.45)')
+    ctx.fillStyle = vig
+    ctx.fillRect(0, 0, W, H)
 
     rafRef.current = requestAnimationFrame(render)
   }, [])
@@ -354,127 +494,65 @@ export default function GameScreen() {
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const resize = () => {
-      const p = canvas.parentElement!
-      canvas.width = p.clientWidth
-      canvas.height = p.clientHeight
-    }
+    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight }
     resize()
     window.addEventListener('resize', resize)
     return () => window.removeEventListener('resize', resize)
   }, [])
 
   return (
-    <div className="fixed inset-0 flex flex-col" style={{ background: '#f4f0eb', fontFamily: 'sans-serif' }}>
-      {/* Header */}
+    <div style={{ position: 'fixed', inset: 0, background: '#06060f', overflow: 'hidden' }}>
+      <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+
+      {/* QR code — bottom-right corner only */}
       <div style={{
-        height: 56, flexShrink: 0,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '0 20px', background: '#fff', borderBottom: '1px solid #e8e4e0',
+        position: 'absolute', bottom: 20, right: 20,
+        background: 'rgba(255,255,255,0.06)',
+        backdropFilter: 'blur(12px)',
+        border: '1px solid rgba(255,255,255,0.1)',
+        borderRadius: 14, padding: '10px 10px 6px',
+        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 5,
       }}>
-        <div style={{ fontWeight: 900, fontSize: 20, letterSpacing: 1, color: '#1a1a1a' }}>
-          LUCKY<sup style={{ fontSize: 10 }}>®</sup>&nbsp;GRAB
-        </div>
-        {/* Player scores */}
-        <div style={{ display: 'flex', gap: 16 }}>
-          {[1, 2, 3].map(slot => (
-            <div key={slot} style={{
-              display: 'flex', alignItems: 'center', gap: 6,
-              opacity: scores[slot] !== undefined ? 1 : 0.3,
-            }}>
-              <div style={{
-                width: 10, height: 10, borderRadius: '50%',
-                background: PLAYER_COLORS[slot as 1|2|3],
-              }} />
-              <span style={{ fontWeight: 700, fontSize: 15, color: '#1a1a1a' }}>
-                {PLAYER_NAMES[slot]} : {scores[slot] ?? 0}
-              </span>
-            </div>
-          ))}
-        </div>
-        <div style={{ fontSize: 12, color: '#aaa' }}>
-          {playerCount}/3 joueurs
+        <canvas ref={qrCanvasRef} style={{ width: 72, height: 72, display: 'block', borderRadius: 4 }} />
+        <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', letterSpacing: 2, fontFamily: 'sans-serif' }}>
+          JOUER
         </div>
       </div>
 
-      {/* Canvas */}
-      <div className="flex-1 relative">
-        <canvas ref={canvasRef} className="w-full h-full" />
-
-        {/* Win overlay */}
-        {winEvent && (
-          <div style={{
-            position: 'absolute', inset: 0,
-            background: 'rgba(255,255,255,0.88)',
-            backdropFilter: 'blur(4px)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-          }}>
+      {/* Win overlay */}
+      {winEvent && (
+        <div style={{
+          position: 'absolute', inset: 0,
+          background: 'rgba(0,0,0,0.78)',
+          backdropFilter: 'blur(10px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontFamily: 'sans-serif',
+        }}>
+          <div style={{ textAlign: 'center' }}>
             <div style={{
-              textAlign: 'center', background: '#fff',
-              borderRadius: 20, padding: '28px 44px',
-              boxShadow: '0 20px 60px rgba(0,0,0,0.12)',
-              border: `3px solid ${PLAYER_COLORS[winEvent.slot]}`,
-            }}>
-              <div style={{
-                width: 56, height: 56, borderRadius: '50%',
-                background: winEvent.prize?.color || '#ccc',
-                margin: '0 auto 12px',
-                boxShadow: `0 6px 20px ${winEvent.prize?.color || '#ccc'}88`,
-              }} />
-              <div style={{
-                display: 'inline-block',
-                background: PLAYER_COLORS[winEvent.slot],
-                color: '#fff', borderRadius: 20, padding: '2px 12px',
-                fontSize: 12, fontWeight: 700, marginBottom: 8,
-              }}>
-                JOUEUR {winEvent.slot}
-              </div>
-              <div style={{ fontWeight: 900, fontSize: 28, color: '#1a1a1a' }}>GAGNÉ !</div>
-              <div style={{ color: '#888', fontSize: 14, marginTop: 4 }}>Score : {winEvent.score}</div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* QR footer */}
-      <div style={{
-        height: 100, flexShrink: 0,
-        display: 'flex', alignItems: 'center', gap: 16, padding: '0 20px',
-        background: '#fff', borderTop: '1px solid #e8e4e0',
-      }}>
-        <canvas ref={qrCanvasRef} style={{ width: 76, height: 76, borderRadius: 6 }} />
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 13, color: '#1a1a1a', marginBottom: 3 }}>
-            JUSQU'À 3 JOUEURS SIMULTANÉS
-          </div>
-          <div style={{ fontSize: 11, color: '#888', wordBreak: 'break-all', maxWidth: 230 }}>
-            {controllerUrl}
-          </div>
-          <div style={{ fontSize: 11, color: '#5a9a40', marginTop: 3 }}>
-            ↑ Scanne le QR ou tape l'URL sur ton téléphone
-          </div>
-        </div>
-        {/* Queue + legend */}
-        <div style={{ marginLeft: 'auto', display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
-          {queueLength > 0 && (
+              width: 88, height: 88, borderRadius: '50%',
+              background: winEvent.prize?.color || '#ccc',
+              margin: '0 auto 24px',
+              boxShadow: `0 0 80px ${winEvent.prize?.color}, 0 0 30px ${winEvent.prize?.color}88`,
+            }} />
             <div style={{
-              background: '#fff3cd', border: '1px solid #f0ad4e',
-              borderRadius: 20, padding: '3px 12px',
-              fontSize: 11, fontWeight: 700, color: '#856404',
+              fontSize: 56, fontWeight: 900, color: '#fff', letterSpacing: 6,
+              textShadow: `0 0 40px ${PLAYER_COLORS[winEvent.slot]}, 0 0 80px ${PLAYER_COLORS[winEvent.slot]}66`,
             }}>
-              ⏳ {queueLength} en attente
+              GAGNÉ !
             </div>
-          )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            {[1, 2, 3].map(s => (
-              <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <div style={{ width: 8, height: 8, borderRadius: '50%', background: PLAYER_COLORS[s as 1|2|3] }} />
-                <span style={{ fontSize: 11, color: '#888' }}>Joueur {s}</span>
-              </div>
-            ))}
+            <div style={{
+              display: 'inline-block', marginTop: 16,
+              background: PLAYER_COLORS[winEvent.slot],
+              borderRadius: 24, padding: '8px 24px',
+              color: '#fff', fontWeight: 700, letterSpacing: 3, fontSize: 14,
+              boxShadow: `0 0 24px ${PLAYER_COLORS[winEvent.slot]}`,
+            }}>
+              JOUEUR {winEvent.slot}
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

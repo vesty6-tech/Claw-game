@@ -55,34 +55,40 @@ const PLAYER_START_X: Record<Slot, number> = {
 
 // ---- Prize pool ----
 
-const SILVER = '#c2c8d4', CREAM = '#e8e2d8', YELLOW = '#e8d880'
-const PINK   = '#f0b8cc', BLUE  = '#a8c8e8', GREEN  = '#b4dca8'
+const RUBY     = '#dd1133'
+const SAPPHIRE = '#1144ee'
+const GOLD     = '#ddaa00'
+const EMERALD  = '#11aa44'
+const AMETHYST = '#8822dd'
+const SILVER   = '#99aabb'
+const ROSE     = '#ee2266'
+const TEAL     = '#11aaaa'
 
 const INITIAL_PRIZES: Prize[] = [
-  { id: 1,  x: 7,  y: 90, color: SILVER, grabbed: false },
-  { id: 2,  x: 21, y: 90, color: CREAM,  grabbed: false },
-  { id: 3,  x: 35, y: 90, color: SILVER, grabbed: false },
-  { id: 4,  x: 49, y: 90, color: YELLOW, grabbed: false },
-  { id: 5,  x: 63, y: 90, color: CREAM,  grabbed: false },
-  { id: 6,  x: 77, y: 90, color: SILVER, grabbed: false },
-  { id: 7,  x: 91, y: 90, color: PINK,   grabbed: false },
-  { id: 8,  x: 14, y: 79, color: GREEN,  grabbed: false },
-  { id: 9,  x: 28, y: 79, color: SILVER, grabbed: false },
-  { id: 10, x: 42, y: 79, color: CREAM,  grabbed: false },
-  { id: 11, x: 56, y: 79, color: BLUE,   grabbed: false },
-  { id: 12, x: 70, y: 79, color: SILVER, grabbed: false },
-  { id: 13, x: 84, y: 79, color: YELLOW, grabbed: false },
-  { id: 14, x: 7,  y: 68, color: CREAM,  grabbed: false },
-  { id: 15, x: 21, y: 68, color: PINK,   grabbed: false },
-  { id: 16, x: 35, y: 68, color: SILVER, grabbed: false },
-  { id: 17, x: 49, y: 68, color: GREEN,  grabbed: false },
-  { id: 18, x: 63, y: 68, color: CREAM,  grabbed: false },
-  { id: 19, x: 77, y: 68, color: BLUE,   grabbed: false },
-  { id: 20, x: 14, y: 57, color: SILVER, grabbed: false },
-  { id: 21, x: 28, y: 57, color: YELLOW, grabbed: false },
-  { id: 22, x: 42, y: 57, color: PINK,   grabbed: false },
-  { id: 23, x: 56, y: 57, color: SILVER, grabbed: false },
-  { id: 24, x: 70, y: 57, color: GREEN,  grabbed: false },
+  { id: 1,  x: 7,  y: 90, color: RUBY,     grabbed: false },
+  { id: 2,  x: 21, y: 90, color: SAPPHIRE, grabbed: false },
+  { id: 3,  x: 35, y: 90, color: GOLD,     grabbed: false },
+  { id: 4,  x: 49, y: 90, color: EMERALD,  grabbed: false },
+  { id: 5,  x: 63, y: 90, color: AMETHYST, grabbed: false },
+  { id: 6,  x: 77, y: 90, color: SILVER,   grabbed: false },
+  { id: 7,  x: 91, y: 90, color: ROSE,     grabbed: false },
+  { id: 8,  x: 14, y: 79, color: TEAL,     grabbed: false },
+  { id: 9,  x: 28, y: 79, color: RUBY,     grabbed: false },
+  { id: 10, x: 42, y: 79, color: GOLD,     grabbed: false },
+  { id: 11, x: 56, y: 79, color: SAPPHIRE, grabbed: false },
+  { id: 12, x: 70, y: 79, color: EMERALD,  grabbed: false },
+  { id: 13, x: 84, y: 79, color: AMETHYST, grabbed: false },
+  { id: 14, x: 7,  y: 68, color: ROSE,     grabbed: false },
+  { id: 15, x: 21, y: 68, color: SILVER,   grabbed: false },
+  { id: 16, x: 35, y: 68, color: TEAL,     grabbed: false },
+  { id: 17, x: 49, y: 68, color: RUBY,     grabbed: false },
+  { id: 18, x: 63, y: 68, color: GOLD,     grabbed: false },
+  { id: 19, x: 77, y: 68, color: SAPPHIRE, grabbed: false },
+  { id: 20, x: 14, y: 57, color: EMERALD,  grabbed: false },
+  { id: 21, x: 28, y: 57, color: AMETHYST, grabbed: false },
+  { id: 22, x: 42, y: 57, color: ROSE,     grabbed: false },
+  { id: 23, x: 56, y: 57, color: GOLD,     grabbed: false },
+  { id: 24, x: 70, y: 57, color: TEAL,     grabbed: false },
 ]
 
 function freshPrizes(): Prize[] {
