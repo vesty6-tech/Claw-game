@@ -27,6 +27,8 @@ const BALL_CAP = 420
 const EXPECTED_BALLS = 300
 const PILE_FILL = 0.42
 const FRAME_DEPTH = 1.2
+const LOGO_URL = '/brand/logo.png'
+const PLAQUE_COLOR = '#0f0a1b'
 
 
 // Final grade after tone mapping: soft vignette and fine film grain.
@@ -333,7 +335,8 @@ export class ClawScene {
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
     this.composer = new EffectComposer(this.renderer, target)
     this.composer.addPass(new RenderPass(this.scene, this.camera))
-    this.bokeh = new BokehPass(this.scene, this.camera, { focus: 30, aperture: 0.0005, maxblur: 0.005 })
+    // Shallow enough that the logo on the back wall stays legible.
+    this.bokeh = new BokehPass(this.scene, this.camera, { focus: 30, aperture: 0.00018, maxblur: 0.0028 })
     this.composer.addPass(this.bokeh)
     // The glass must not count as the nearest surface in the depth pass, or everything
     // behind it would be treated as out of focus.
@@ -454,6 +457,53 @@ export class ClawScene {
     return tex
   }
 
+  // Sponsor logo set into the back wall: a dark recessed plaque with a neon rim, the logo
+  // on it slightly over-exposed so its light parts glow like a backlit sign.
+  private addLogoPlaque(bw: number, bh: number, d: number) {
+    const w = Math.min(bw * 0.46, 14)
+    const plaque = new THREE.Group()
+    plaque.position.set(0, bh * 0.72, -d / 2 + 0.06)
+    this.box.add(plaque)
+
+    const img = new Image()
+    img.onload = () => {
+      // Flatten the logo onto the plaque colour: the glass in front only lets opaque
+      // objects through, so a transparent logo would vanish behind it.
+      const pad = 0.09
+      const c = document.createElement('canvas')
+      c.width = Math.round(img.width * (1 + pad * 2))
+      c.height = Math.round(img.height + img.width * pad * 2)
+      const g = c.getContext('2d')!
+      g.fillStyle = PLAQUE_COLOR
+      g.fillRect(0, 0, c.width, c.height)
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(img, img.width * pad, img.width * pad)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
+
+      const pw = w, ph = w * c.height / c.width
+      const radius = Math.min(0.5, ph * 0.2)
+      const rim = new THREE.Mesh(
+        new RoundedBoxGeometry(pw + 0.32, ph + 0.32, 0.06, 4, radius + 0.16),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 2.1, 1.6) }),
+      )
+      rim.position.z = -0.03
+      const face = new THREE.Mesh(
+        new RoundedBoxGeometry(pw, ph, 0.12, 4, radius),
+        new THREE.MeshStandardMaterial({ color: PLAQUE_COLOR, metalness: 0.6, roughness: 0.25 }),
+      )
+      // Inset by the corner radius so the square plane never pokes past the rounded plaque.
+      const logo = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw - radius, ph - radius),
+        new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(1.3, 1.3, 1.3) }),
+      )
+      logo.position.z = 0.065
+      plaque.add(rim, face, logo)
+    }
+    img.src = LOGO_URL
+  }
+
   private buildBox() {
     this.box.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
     this.box.clear()
@@ -525,6 +575,8 @@ export class ClawScene {
     const z = d / 2 + FRAME_DEPTH
     for (const y of [-0.05, bh + 0.05]) strip(bw + 0.2, 0.06, 0.06, 0, y, z, lip)
     for (const x of [-bw / 2 - 0.05, bw / 2 + 0.05]) strip(0.06, bh + 0.2, 0.06, x, bh / 2, z, lip)
+
+    this.addLogoPlaque(bw, bh, d)
 
     // Slim dark rail the claws ride on
     const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.22, 0.42, 3, 0.08), this.darkMetal)
