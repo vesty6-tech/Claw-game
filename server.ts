@@ -40,7 +40,7 @@ const TURN_DURATION = 25
 const CLAW_SPEED = 0.4
 const GRAB_SPEED = 0.7
 const BOTTOM_HOLD = 0.6
-const PRIZE_COUNT = 180
+const PRIZE_COUNT = 300
 const GRAB_SUCCESS = 0.6
 
 export const PLAYER_COLORS: Record<Slot, string> = {

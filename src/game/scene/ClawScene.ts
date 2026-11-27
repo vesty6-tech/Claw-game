@@ -16,8 +16,9 @@ export interface TimerAnchor { slot: number; x: number; y: number; timeLeft: num
 
 export const PLAYER_COLORS: Record<number, string> = { 1: '#e74c3c', 2: '#3498db', 3: '#2ecc71' }
 
-const BALL_CAP = 260
-const DEPTH = 8
+const BALL_CAP = 420
+const EXPECTED_BALLS = 300
+const PILE_FILL = 0.38
 const CLAW_Z = 0
 const GRASP_Y = -1.55
 const OPEN_ANGLE = 0.62
@@ -75,7 +76,10 @@ export class ClawScene {
   private box = new THREE.Group()
   private sun: THREE.DirectionalLight
   private lamp: THREE.PointLight
-  private ballGeo = new THREE.SphereGeometry(1, 40, 28)
+  private ballGeo = new THREE.SphereGeometry(1, 32, 24)
+  private depth = 12
+  private lights = new Float32Array(BALL_CAP).fill(1)
+  private frame = 0
   private palette: string[] = []
   private ballMeshes: THREE.InstancedMesh[] = []
   private rigs = new Map<number, ClawRig>()
@@ -140,14 +144,25 @@ export class ClawScene {
   resize(width: number, height: number) {
     this.renderer.setSize(width, height, false)
     this.camera.aspect = width / height
-    // Size the box so ~180 balls fill a bit under half of it at any aspect ratio.
+    // Size a deep box so the expected balls fill part of its height. Portrait screens
+    // get a square floor and a shorter box so the camera still looks down into the pile.
     const aspect = width / height
-    const bw = Math.max(11, Math.sqrt(380 * aspect))
-    const bh = bw / aspect
+    const ballVolume = 7 * EXPECTED_BALLS
+    let bw: number, depth: number, bh: number
+    if (aspect < 1) {
+      bw = Math.max(12, Math.cbrt(ballVolume * aspect / (0.8 * 0.5)))
+      depth = bw
+      bh = Math.max(12, 0.8 * bw / aspect)
+    } else {
+      const volume = ballVolume * aspect / PILE_FILL
+      depth = THREE.MathUtils.clamp(Math.cbrt(volume / 0.6) * 0.6, 9, 16)
+      bw = Math.max(12, Math.sqrt(volume / depth))
+      bh = Math.max(12, bw / aspect)
+    }
     if (Math.abs(bw - this.bw) > 0.3 || Math.abs(bh - this.bh) > 0.3 || this.box.children.length === 0) {
-      this.bw = bw; this.bh = bh
+      this.bw = bw; this.bh = bh; this.depth = depth
       this.buildBox()
-      this.world.setBounds(bw, bh, DEPTH)
+      this.world.setBounds(bw, bh, depth)
       if (this.world.n > 0) this.refill()
     }
     this.fitCamera()
@@ -158,22 +173,32 @@ export class ClawScene {
 
   // ---------- layout ----------
 
+  // Camera just under the ceiling, looking down into the box: tilted so the rail
+  // stays at the top of the screen and the front edge of the floor at the bottom.
   private fitCamera() {
-    const margin = 1.1
-    const t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
-    const distH = (this.bh / 2 + margin) / t
-    const distW = (this.bw / 2 + margin) / (t * this.camera.aspect)
-    const dist = Math.max(distH, distW)
-    this.camera.position.set(0, this.bh * 0.5, DEPTH / 2 + dist)
-    this.camera.lookAt(0, this.bh * 0.5, DEPTH / 2)
-    this.camera.updateProjectionMatrix()
+    const cam = this.camera
+    cam.fov = cam.aspect < 1 ? 58 : 45
+    const halfV = THREE.MathUtils.degToRad(cam.fov / 2)
+    const halfH = Math.atan(Math.tan(halfV) * cam.aspect)
+    const margin = THREE.MathUtils.degToRad(1.5)
+    const front = this.depth / 2
+    const camY = this.bh * 0.97
+    const railY = this.bh - 0.3
+    let dist = (this.bw / 2 + 0.8) / Math.tan(halfH)
+    const toFloor = () => Math.atan2(camY, dist)
+    const toRail = () => Math.atan2(camY - railY, dist + front)
+    while (toFloor() - toRail() > 2 * (halfV - margin)) dist *= 1.04
+    const pitch = (toFloor() + toRail()) / 2
+    cam.position.set(0, camY, front + dist)
+    cam.lookAt(0, camY - Math.tan(pitch) * 10, front + dist - 10)
+    cam.updateProjectionMatrix()
   }
 
   private buildBox() {
     this.box.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
     this.box.clear()
     const { bw, bh } = this
-    const d = DEPTH
+    const d = this.depth
 
     const wallMat = new THREE.MeshStandardMaterial({ color: '#f3ead9', roughness: 0.92, envMapIntensity: 0.4 })
     const floorMat = new THREE.MeshStandardMaterial({ color: '#e7dcc6', roughness: 0.95, envMapIntensity: 0.3 })
@@ -197,6 +222,11 @@ export class ClawScene {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.28, 0.5), this.paintMat)
     rail.position.set(0, bh - 0.55, CLAW_Z); rail.castShadow = true
     this.box.add(rail)
+    for (const side of [-1, 1]) {
+      const sideRail = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.34, d), this.paintMat)
+      sideRail.position.set(side * (bw / 2 - 0.17), bh - 0.55, 0)
+      this.box.add(sideRail)
+    }
 
     // Cabinet front: a thick bezel with a rectangular opening
     const outer = new THREE.Shape()
@@ -225,7 +255,7 @@ export class ClawScene {
     this.sun.position.set(bw * 0.08, bh * 3, d * 0.9)
     this.sun.target.position.set(0, 0, 0)
     const cam = this.sun.shadow.camera
-    const ext = Math.max(bw, bh) * 0.75
+    const ext = Math.max(bw, bh, d) * 0.75
     cam.left = -ext; cam.right = ext; cam.top = ext; cam.bottom = -ext
     cam.near = 1; cam.far = bh * 5 + d * 4
     cam.updateProjectionMatrix()
@@ -281,7 +311,7 @@ export class ClawScene {
     for (const [id, color] of next) {
       if (existing.has(id)) continue
       const x = (Math.random() - 0.5) * (this.bw - 2.5)
-      const z = (Math.random() - 0.5) * (DEPTH - 2.5)
+      const z = (Math.random() - 0.5) * (this.depth - 2.5)
       const y = firstFill ? 1 : this.bh - 2 - Math.random() * 3
       w.add(id, color, x, y, z)
     }
@@ -298,13 +328,13 @@ export class ClawScene {
     w.clear()
     const step = 2.35
     const nx = Math.max(1, Math.floor((this.bw - 2) / step))
-    const nz = Math.max(1, Math.floor((DEPTH - 2) / step))
+    const nz = Math.max(1, Math.floor((this.depth - 2) / step))
     const jitter = () => (Math.random() - 0.5) * 0.9
     order.forEach((k, idx) => {
       const layer = Math.floor(idx / (nx * nz))
       const rem = idx % (nx * nz)
       const x = -this.bw / 2 + 1.2 + (rem % nx) * step + jitter()
-      const z = -DEPTH / 2 + 1.2 + Math.floor(rem / nx) * step + jitter()
+      const z = -this.depth / 2 + 1.2 + Math.floor(rem / nx) * step + jitter()
       const i = w.add(ids[k], colors[k], x, 1.2 + layer * step + Math.random() * 0.6, z)
       w.vx[i] = jitter() * 4; w.vz[i] = jitter() * 4
     })
@@ -538,11 +568,16 @@ export class ClawScene {
       if (d2 > reach * reach) continue
       const d = Math.sqrt(d2)
       const near = 1 - d / reach
-      occ += near * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.45 * Math.max(0, dz / d))
+      occ += near * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.3 * Math.max(0, dz / d))
     }
     let light = Math.max(0.42, 1 - 0.2 * occ)
-    light *= 0.8 + 0.2 * (z + DEPTH / 2) / DEPTH
+    light *= 0.85 + 0.15 * (z + this.depth / 2) / this.depth
     return light
+  }
+
+  private updateLights() {
+    const w = this.world
+    for (let i = 0; i < w.n; i++) this.lights[i] = this.ballLight(i)
   }
 
   // ---------- frame ----------
@@ -555,6 +590,7 @@ export class ClawScene {
     this.updateRigs(dt)
     this.world.step(dt, this.colliders())
 
+    if (this.frame++ % 3 === 0) this.updateLights()
     const counts = new Array(this.ballMeshes.length).fill(0)
     const w = this.world
     for (let i = 0; i < w.n; i++) {
@@ -562,7 +598,7 @@ export class ClawScene {
       const slot = counts[w.color[i]]++
       this.mat4.makeTranslation(w.px[i], w.py[i], w.pz[i])
       mesh.setMatrixAt(slot, this.mat4)
-      mesh.setColorAt(slot, this.shade.setScalar(this.ballLight(i)))
+      mesh.setColorAt(slot, this.shade.setScalar(w.kinematic[i] ? 1 : this.lights[i]))
     }
     this.ballMeshes.forEach((m, i) => {
       m.count = counts[i]
