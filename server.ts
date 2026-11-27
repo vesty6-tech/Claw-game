@@ -28,7 +28,7 @@ interface Player {
   holdLeft: number   // seconds the claw stays at the bottom while closing
 }
 
-type BallKind = 'ball' | 'fluted'
+type BallKind = 'ball' | 'fluted' | 'striped' | 'ridged' | 'bubble'
 
 interface Prize {
   id: number
@@ -58,6 +58,18 @@ const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }
 
 // Weighted ball mixes; the screen can pick one with /game?theme=<name>.
 const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> = {
+  neon: [
+    ['#e5342b', 'ball', 22], // red
+    ['#e45bd4', 'ball', 13], // magenta
+    ['#a05cf0', 'ball', 9], // violet
+    ['#2f58e6', 'ball', 10], // blue
+    ['#f1f0f5', 'ball', 10], // white
+    ['#d9a63d', 'ball', 5], // gold
+    ['#b6d64a', 'ball', 3], // lime
+    ['#ffffff', 'striped', 9],
+    ['#e4e6ec', 'ridged', 9],
+    ['#e4e6ec', 'bubble', 10],
+  ],
   pastel: [
     ['#dcdeb9', 'ball', 18], // celadon
     ['#e5d46c', 'ball', 17], // butter
@@ -76,7 +88,7 @@ const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> 
     ['#ecebe6', 'fluted', 6],
   ],
 }
-let theme = 'pastel'
+let theme = 'neon'
 
 function freshPrizes(): Prize[] {
   const mix = THEMES[theme]
