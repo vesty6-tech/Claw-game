@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback, type CSSProperties, type ReactNode, type PointerEvent } from 'react'
 import { io, Socket } from 'socket.io-client'
 import Signup, { type Auth } from './Signup'
+import { haptic } from './haptics'
 
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
@@ -137,7 +138,7 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
   hapticsRef.current = haptics
 
   const buzz = useCallback((pattern: number | number[]) => {
-    if (hapticsRef.current && navigator.vibrate) navigator.vibrate(pattern)
+    if (hapticsRef.current) haptic(pattern)
   }, [])
 
   useEffect(() => {
@@ -171,7 +172,7 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
 
   const sendMove = useCallback((dir: 'left' | 'right' | 'stop') => {
     socketRef.current?.emit('move', { dir })
-    if (dir !== 'stop') buzz(8)
+    if (dir !== 'stop') buzz(20)
   }, [buzz])
 
   const sendGrab = useCallback(() => {
@@ -235,7 +236,7 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
 
           <div className="ab">
             <HoldButton
-              className="glass-btn round" label="B — aide" onDown={() => setHelp(h => !h)}
+              className="glass-btn round" label="B — aide" onDown={() => { buzz(15); setHelp(h => !h) }}
               style={{ left: 6, top: 66, width: 66, height: 66, fontSize: 22 }}
             >B</HoldButton>
             <span className="label" style={{ left: 39, top: 140 }}>AIDE</span>
@@ -256,7 +257,7 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
         </div>
 
         <div className="pills">
-          <HoldButton className="glass-btn pill" label="Vibration" onDown={() => setHaptics(h => !h)}>
+          <HoldButton className="glass-btn pill" label="Vibration" onDown={() => { if (!haptics) haptic(30); setHaptics(h => !h) }}>
             {haptics ? 'VIBRA ON' : 'VIBRA OFF'}
           </HoldButton>
           <HoldButton className="glass-btn pill" label="Rejouer" disabled={screen !== 'timeup'} onDown={sendRequeue}>
