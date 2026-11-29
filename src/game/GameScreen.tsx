@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { io, Socket } from 'socket.io-client'
 import QRCode from 'qrcode'
-import { ClawScene, PLAYER_COLORS, PlayerView, PrizeView, TimerAnchor } from './scene/ClawScene'
+import { ClawScene, type Look, PLAYER_COLORS, PlayerView, PrizeView, TimerAnchor } from './scene/ClawScene'
 
+const params = new URLSearchParams(window.location.search)
+const THEME = params.get('theme') ?? 'studio'
+const LOOK: Look = THEME === 'neon' ? 'neon' : 'studio'
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
 const RING_R = 26
@@ -53,7 +56,7 @@ export default function GameScreen() {
   }, [])
 
   useEffect(() => {
-    const scene = new ClawScene(glRef.current!, new URLSearchParams(window.location.search).get('brand') ?? '')
+    const scene = new ClawScene(glRef.current!, new URLSearchParams(window.location.search).get('brand') ?? '', LOOK)
     const resize = () => scene.resize(window.innerWidth, window.innerHeight)
     resize()
     window.addEventListener('resize', resize)
@@ -78,10 +81,11 @@ export default function GameScreen() {
     scene.start()
 
     let chipKey = ''
-    const theme = new URLSearchParams(window.location.search).get('theme')
+    // Always send the theme so a screen opened earlier with another one does not leave
+    // its balls in this cabinet.
     const socket: Socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
-      query: theme ? { type: 'screen', theme } : { type: 'screen' },
+      query: { type: 'screen', theme: THEME },
     })
     socket.on('prizes', (list: PrizeView[]) => scene.setPrizes(list))
     socket.on('state', (s: GameState) => {
@@ -108,7 +112,7 @@ export default function GameScreen() {
   const edge = 'clamp(16px, 2.6vw, 40px)'
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: '#0c0814', overflow: 'hidden', color: INK }}>
+    <div style={{ position: 'fixed', inset: 0, background: LOOK === 'studio' ? '#ece9e3' : '#0c0814', overflow: 'hidden', color: INK }}>
       <style>{`
         @keyframes pop { 0% { opacity: 0; transform: translate(-50%, -12px) scale(.94) } 60% { transform: translate(-50%, 2px) scale(1.02) } 100% { opacity: 1; transform: translate(-50%, 0) scale(1) } }
         @keyframes pulse { 0%, 100% { opacity: .35; transform: scale(.8) } 50% { opacity: 1; transform: scale(1) } }
@@ -169,8 +173,21 @@ export default function GameScreen() {
         </div>
       )}
 
-      {/* QR sitting on the ball pile, with speech bubbles beside it */}
-      <div className="qr-stack" style={{
+      {LOOK === 'studio' && (
+        // Product-shot style: just a small QR sticker on the glass, bottom right.
+        <div style={{
+          position: 'absolute', right: 'clamp(28px, 9vw, 150px)', bottom: 'clamp(28px, 11vh, 120px)',
+          background: '#fff', borderRadius: 6, padding: 'clamp(5px, 0.5vw, 8px)',
+          boxShadow: '0 6px 18px rgba(80, 55, 25, 0.22), 0 1px 2px rgba(80, 55, 25, 0.2)',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, pointerEvents: 'none',
+        }}>
+          {qr && <img src={qr} alt="QR code pour jouer" style={{ width: 'clamp(64px, 6.5vw, 116px)', height: 'clamp(64px, 6.5vw, 116px)', display: 'block' }} />}
+          <span style={{ fontSize: 'clamp(7px, 0.6vw, 10px)', letterSpacing: '0.18em', fontWeight: 700, color: MUTED }}>JOUER</span>
+        </div>
+      )}
+
+      {/* Neon style: QR sitting on the ball pile, with speech bubbles beside it */}
+      {LOOK === 'neon' && <div className="qr-stack" style={{
         position: 'absolute', left: '50%', bottom: 'clamp(40px, 13vh, 140px)', transform: 'translateX(-50%)',
         display: 'flex', alignItems: 'flex-end', gap: 'clamp(8px, 1.2vw, 18px)', pointerEvents: 'none',
       }}>
@@ -190,7 +207,7 @@ export default function GameScreen() {
             {qr && <img src={qr} alt="QR code pour jouer" style={{ width: 'clamp(80px, 8.5vw, 142px)', height: 'clamp(80px, 8.5vw, 142px)', display: 'block' }} />}
           </div>
         </div>
-      </div>
+      </div>}
 
       {win && (
         <div style={{

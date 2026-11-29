@@ -6,6 +6,7 @@ import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
+import { N8AOPass } from 'n8ao'
 import { BallWorld, Sphere } from './physics'
 
 export interface PlayerView {
@@ -96,9 +97,31 @@ function lightboxEnvironment() {
   return env
 }
 
+// Warm photo studio: cream walls, a big soft ceiling box and a peach bounce, so satin
+// silver reflects a light room the way it does in a product shot.
+function warmStudioEnvironment() {
+  const env = new THREE.Scene()
+  const basic = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })
+  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), basic(new THREE.Color(0.93, 0.86, 0.74)))
+  room.position.y = 5
+  env.add(room)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), basic(new THREE.Color(0.62, 0.52, 0.4)))
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -1.9
+  env.add(floor)
+  const softbox = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), basic(new THREE.Color(3.4, 3.2, 2.8)))
+  softbox.rotation.x = Math.PI / 2; softbox.position.y = 11.8
+  env.add(softbox)
+  const bounce = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), basic(new THREE.Color(1.3, 1.0, 0.72)))
+  bounce.position.set(0, 3, -9.8)
+  env.add(bounce)
+  return env
+}
+
+export type Look = 'studio' | 'neon'
+
 const CHROME_KINDS = new Set(['ridged', 'bubble'])
 
-function ballMaterial(hex: string, kind: string) {
+function ballMaterial(hex: string, kind: string, look: Look) {
   const c = new THREE.Color(hex)
   const hsl = { h: 0, s: 0, l: 0 }
   c.getHSL(hsl)
@@ -114,10 +137,11 @@ function ballMaterial(hex: string, kind: string) {
       clearcoat: 0.4, clearcoatRoughness: 0.2,
     })
   }
-  // High-gloss injected plastic: a crisp clear coat over a fairly smooth base.
+  // Studio: soft satin plastic like the product shot. Neon: high-gloss injected plastic.
+  const studio = look === 'studio'
   return new THREE.MeshPhysicalMaterial({
-    color: c, metalness: 0, roughness: 0.26,
-    clearcoat: 1, clearcoatRoughness: 0.05,
+    color: c, metalness: 0, roughness: studio ? 0.42 : 0.26,
+    clearcoat: studio ? 0.35 : 1, clearcoatRoughness: studio ? 0.3 : 0.05,
     vertexColors: kind !== 'ball',
   })
 }
@@ -270,6 +294,7 @@ export class ClawScene {
   private pos = new THREE.Vector3()
   private ballMeshes: THREE.InstancedMesh[] = []
   private rigs = new Map<number, ClawRig>()
+  private ao: N8AOPass | null = null
   private clawMat = new THREE.MeshStandardMaterial({ color: '#d8dadd', metalness: 0.8, roughness: 0.36 })
   private darkMetal = new THREE.MeshStandardMaterial({ color: '#8d9198', metalness: 0.95, roughness: 0.35 })
   private paintMat = new THREE.MeshStandardMaterial({ color: '#2a2236', metalness: 0.5, roughness: 0.35 })
@@ -303,7 +328,8 @@ export class ClawScene {
   private mat4 = new THREE.Matrix4()
   onFrame: ((anchors: TimerAnchor[]) => void) | null = null
 
-  constructor(private canvas: HTMLCanvasElement, private brand = '') {
+  constructor(private canvas: HTMLCanvasElement, private brand = '', private look: Look = 'studio') {
+    const studio = look === 'studio'
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -313,30 +339,50 @@ export class ClawScene {
     this.renderer.shadowMap.type = THREE.VSMShadowMap
 
     const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(lightboxEnvironment(), 0.04).texture
-    this.scene.environmentIntensity = 0.9
-    this.scene.background = new THREE.Color('#0c0814')
+    this.scene.environment = pmrem.fromScene(studio ? warmStudioEnvironment() : lightboxEnvironment(), 0.04).texture
+    this.scene.environmentIntensity = studio ? 1.0 : 0.9
+    this.scene.background = new THREE.Color(studio ? '#ece9e3' : '#0c0814')
     pmrem.dispose()
 
-    this.scene.add(new THREE.HemisphereLight('#e2d4ff', '#2c1c40', 0.55))
-    this.sun = new THREE.DirectionalLight('#ffffff', 2.4)
+    this.scene.add(studio
+      ? new THREE.HemisphereLight('#fff4e2', '#c4a98a', 0.5)
+      : new THREE.HemisphereLight('#e2d4ff', '#2c1c40', 0.55))
+    this.sun = new THREE.DirectionalLight(studio ? '#fff0d6' : '#ffffff', studio ? 1.9 : 2.4)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     this.sun.shadow.bias = -0.0006
     this.sun.shadow.normalBias = 0.02
-    this.sun.shadow.radius = 10
-    this.sun.shadow.blurSamples = 20
+    this.sun.shadow.radius = studio ? 18 : 10
+    this.sun.shadow.blurSamples = 24
     this.scene.add(this.sun, this.sun.target)
-    this.lamp = new THREE.PointLight('#cdb4ff', 60, 0, 1.6)
-    this.magenta = new THREE.PointLight('#ff4fd0', 40, 0, 1.6)
-    this.cyan = new THREE.PointLight('#3fc8ff', 40, 0, 1.8)
+    this.lamp = new THREE.PointLight(studio ? '#ffd7a3' : '#cdb4ff', 60, 0, 1.6)
+    this.magenta = new THREE.PointLight('#ff4fd0', studio ? 0 : 40, 0, 1.6)
+    this.cyan = new THREE.PointLight('#3fc8ff', studio ? 0 : 40, 0, 1.8)
     this.scene.add(this.lamp, this.magenta, this.cyan, this.box)
+
+    if (studio) {
+      this.clawMat = new THREE.MeshStandardMaterial({ color: '#dadad7', metalness: 0.25, roughness: 0.55 })
+      this.darkMetal = new THREE.MeshStandardMaterial({ color: '#b9b9b6', metalness: 0.4, roughness: 0.5 })
+      this.paintMat = new THREE.MeshStandardMaterial({ color: '#ebe4d7', metalness: 0.1, roughness: 0.7 })
+    }
 
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
     this.composer = new EffectComposer(this.renderer, target)
-    this.composer.addPass(new RenderPass(this.scene, this.camera))
+    if (studio) {
+      // Screen-space ambient occlusion: the dark, soft contact shadows between balls
+      // that make a pile read like a product photo.
+      this.ao = new N8AOPass(this.scene, this.camera, 1, 1)
+      Object.assign(this.ao.configuration, {
+        aoRadius: 1.5, distanceFalloff: 0.6, intensity: 4.5,
+        color: new THREE.Color('#2b1d10'), gammaCorrection: false, halfRes: true,
+      })
+      this.composer.addPass(this.ao)
+    } else {
+      this.composer.addPass(new RenderPass(this.scene, this.camera))
+    }
     // Shallow enough that the logo on the back wall stays legible.
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 30, aperture: 0.00018, maxblur: 0.0028 })
+    this.bokeh.enabled = !studio
     this.composer.addPass(this.bokeh)
     // The glass must not count as the nearest surface in the depth pass, or everything
     // behind it would be treated as out of focus.
@@ -349,6 +395,7 @@ export class ClawScene {
     }
     // Only the neon edges and specular glints exceed the threshold, so only they glow.
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.25, 1.3)
+    this.bloom.enabled = !studio
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
     this.finish = new ShaderPass(FinishShader)
@@ -405,12 +452,29 @@ export class ClawScene {
   // plus a strip of the dark frame around it. Depth reads from the converging edges.
   private fitCamera() {
     const cam = this.camera
+    if (this.look === 'studio') { this.fitStudioCamera(); return }
     cam.fov = cam.aspect < 1 ? 46 : 38
     const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
     const margin = 1.4
     const front = this.depth / 2 + FRAME_DEPTH
     const dist = Math.max((this.bh / 2 + margin) / t, (this.bw / 2 + margin) / (t * cam.aspect))
     this.camBase.set(0, this.bh * 0.56, front + dist)
+    this.camTarget.set(0, this.bh * 0.47, 0)
+    cam.position.copy(this.camBase)
+    cam.lookAt(this.camTarget)
+    cam.updateProjectionMatrix()
+  }
+
+  // Long lens, straight on and a touch above centre, like a product shot: little
+  // perspective, the frame visible all round, a hint of the pile's top surface.
+  private fitStudioCamera() {
+    const cam = this.camera
+    cam.fov = cam.aspect < 1 ? 26 : 22
+    const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
+    const margin = 1.8
+    const front = this.depth / 2 + FRAME_DEPTH
+    const dist = Math.max((this.bh / 2 + margin) / t, (this.bw / 2 + margin) / (t * cam.aspect))
+    this.camBase.set(0, this.bh * 0.6, front + dist)
     this.camTarget.set(0, this.bh * 0.47, 0)
     cam.position.copy(this.camBase)
     cam.lookAt(this.camTarget)
@@ -460,7 +524,7 @@ export class ClawScene {
   // Sponsor logo set into the back wall: a dark recessed plaque with a neon rim, the logo
   // on it slightly over-exposed so its light parts glow like a backlit sign.
   private addLogoPlaque(bw: number, bh: number, d: number) {
-    const w = Math.min(bw * 0.46, 14)
+    const w = Math.min(bw * (this.look === 'studio' ? 0.3 : 0.46), 14)
     const plaque = new THREE.Group()
     plaque.position.set(0, bh * 0.72, -d / 2 + 0.06)
     this.box.add(plaque)
@@ -504,9 +568,89 @@ export class ClawScene {
     img.src = LOGO_URL
   }
 
+  // Warm wall gradient for the studio look: near-white under the light, peach lower down.
+  private warmWallTexture() {
+    const c = document.createElement('canvas')
+    c.width = 64; c.height = 512
+    const g = c.getContext('2d')!
+    const grad = g.createLinearGradient(0, 0, 0, 512)
+    grad.addColorStop(0, '#fff7e6')
+    grad.addColorStop(0.35, '#fbe7c8')
+    grad.addColorStop(0.7, '#f3d4ac')
+    grad.addColorStop(1, '#e8c49a')
+    g.fillStyle = grad
+    g.fillRect(0, 0, 64, 512)
+    const tex = new THREE.CanvasTexture(c)
+    tex.colorSpace = THREE.SRGBColorSpace
+    return tex
+  }
+
+  // Product-shot cabinet: cream frame with a soft inner bevel, warm self-lit walls, a big
+  // ceiling softbox, no glass and no neon.
+  private buildStudioBox() {
+    const { bw, bh } = this
+    const d = this.depth
+    const wallTex = this.warmWallTexture()
+    const wall = (intensity: number) => new THREE.MeshStandardMaterial({
+      color: '#efe2cc', roughness: 0.95, emissive: '#ffffff', emissiveMap: wallTex, emissiveIntensity: intensity,
+    })
+    const plane = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], rot: [number, number, number]) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
+      m.position.set(...pos); m.rotation.set(...rot); m.receiveShadow = true
+      this.box.add(m)
+    }
+    plane(bw, bh, wall(0.5), [0, bh / 2, -d / 2], [0, 0, 0])
+    plane(d, bh, wall(0.38), [-bw / 2, bh / 2, 0], [0, Math.PI / 2, 0])
+    plane(d, bh, wall(0.38), [bw / 2, bh / 2, 0], [0, -Math.PI / 2, 0])
+    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#fff3df', roughness: 0.9, emissive: '#fff6e8', emissiveIntensity: 0.55 }), [0, bh, 0], [Math.PI / 2, 0, 0])
+    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#e7d6bc', roughness: 0.95 }), [0, 0, 0], [-Math.PI / 2, 0, 0])
+
+    const softbox = new THREE.Mesh(
+      new THREE.PlaneGeometry(bw * 0.8, d * 0.6),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.15, 1.1, 1.0) }),
+    )
+    softbox.position.set(0, bh - 0.02, -d * 0.05); softbox.rotation.x = Math.PI / 2
+    this.box.add(softbox)
+
+    // Thick cream frame; the bevel on the opening gives the thin shadow line around it.
+    const outer = new THREE.Shape()
+    const big = Math.max(bw, bh) * 3
+    outer.moveTo(-big, -big); outer.lineTo(big, -big); outer.lineTo(big, big); outer.lineTo(-big, big); outer.lineTo(-big, -big)
+    const hole = new THREE.Path()
+    hole.moveTo(-bw / 2, 0); hole.lineTo(-bw / 2, bh); hole.lineTo(bw / 2, bh); hole.lineTo(bw / 2, 0); hole.lineTo(-bw / 2, 0)
+    outer.holes.push(hole)
+    const frame = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(outer, { depth: FRAME_DEPTH, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.22, bevelSegments: 4, curveSegments: 1 }),
+      new THREE.MeshStandardMaterial({ color: '#efe7d8', roughness: 0.85, metalness: 0, emissive: '#efe7d8', emissiveIntensity: 0.32 }),
+    )
+    frame.position.z = d / 2
+    frame.receiveShadow = true
+    this.box.add(frame)
+    this.glass = null
+    this.glare = null
+
+    this.addLogoPlaque(bw, bh, d)
+
+    const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.18, 0.36, 3, 0.07), this.paintMat)
+    rail.position.set(0, bh - 0.5, this.clawZ()); rail.castShadow = true
+    this.box.add(rail)
+
+    // One broad light from straight above, slightly towards the glass: soft top-down shading.
+    this.sun.position.set(bw * 0.05, bh * 3, d * 0.9)
+    this.sun.target.position.set(0, 0, 0)
+    const cam = this.sun.shadow.camera
+    const ext = Math.max(bw, bh, d) * 0.75
+    cam.left = -ext; cam.right = ext; cam.top = ext; cam.bottom = -ext
+    cam.near = 1; cam.far = bh * 5 + d * 4
+    cam.updateProjectionMatrix()
+    this.lamp.position.set(0, bh * 0.55, -d * 0.2)
+    this.lamp.intensity = 1.6 * bh
+  }
+
   private buildBox() {
     this.box.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
     this.box.clear()
+    if (this.look === 'studio') { this.buildStudioBox(); return }
     const { bw, bh } = this
     const d = this.depth
 
@@ -618,7 +762,7 @@ export class ClawScene {
     this.palette.push(key)
     this.styleRotated.push(kind !== 'ball')
     const geo = this.geometryFor(kind)
-    const mesh = new THREE.InstancedMesh(geo, ballMaterial(hex, kind), BALL_CAP)
+    const mesh = new THREE.InstancedMesh(geo, ballMaterial(hex, kind, this.look), BALL_CAP)
     mesh.castShadow = true; mesh.receiveShadow = true
     mesh.frustumCulled = false
     mesh.count = 0
@@ -703,7 +847,7 @@ export class ClawScene {
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.4, 12), this.clawMat)
     rod.position.y = 1.25
     head.add(collar, rod)
-    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), 0.45)
+    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), this.look === 'studio' ? 0.82 : 0.45)
     const springMat = new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 })
     const ringGeo = new THREE.TorusGeometry(0.34, 0.16, 14, 32)
     for (let i = 0; i < 8; i++) {
@@ -938,6 +1082,7 @@ export class ClawScene {
       this.glassMat.transparent = true
       this.glassMat.opacity = 0.1
       this.glassMat.needsUpdate = true
+      if (this.ao) Object.assign(this.ao.configuration, { aoSamples: 8, denoiseSamples: 4 })
       this.renderer.setPixelRatio(1)
       this.composer.setPixelRatio(1)
     }

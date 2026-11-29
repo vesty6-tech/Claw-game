@@ -61,6 +61,12 @@ const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }
 
 // Weighted ball mixes; the screen can pick one with /game?theme=<name>.
 const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> = {
+  // Product-shot mix: satin silver, cream and pale yellow.
+  studio: [
+    ['#b4b8be', 'ball', 55],
+    ['#ede8dc', 'ball', 30],
+    ['#ecdca0', 'ball', 15],
+  ],
   neon: [
     ['#e5342b', 'ball', 22], // red
     ['#e45bd4', 'ball', 13], // magenta
@@ -91,7 +97,7 @@ const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> 
     ['#ecebe6', 'fluted', 6],
   ],
 }
-let theme = 'neon'
+let theme = 'studio'
 
 function freshPrizes(): Prize[] {
   const mix = THEMES[theme]
