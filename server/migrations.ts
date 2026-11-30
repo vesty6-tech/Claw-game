@@ -109,6 +109,17 @@ const MIGRATIONS: { version: number; name: string; sql: string; after?: (q: Quer
         CHECK (game_type IN ('claw', 'slice'))
     `,
   },
+  {
+    version: 4,
+    name: 'publish the seven-day Éclats demo alongside Digital Bike',
+    sql: `
+      INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, game_type, win_probability)
+      SELECT 'eclats-demo', 'Démo', 'Éclats', LEAST(starts_at, now()) - interval '1 second',
+             now() + interval '7 days', 'active', 'slice', 0
+      FROM campaigns WHERE slug = 'digital-bike'
+      ON CONFLICT (slug) DO NOTHING
+    `,
+  },
 ]
 
 export async function migrate(db: Db) {
