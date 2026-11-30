@@ -6,9 +6,11 @@ import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
-import { N8AOPass } from 'n8ao'
-import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js'
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js'
+import { N8AOPostPass } from 'n8ao'
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { GlintBloomPass } from './GlintBloomPass'
+import { SoftFocusPass } from './SoftFocusPass'
 import { BallWorld, Sphere } from './physics'
 
 export interface PlayerView {
@@ -102,33 +104,33 @@ function lightboxEnvironment() {
   return env
 }
 
-// Jewellery-window studio: an ivory room with a big ceiling softbox, two tall strip boxes
-// either side of the camera and dark flags between them. Mirror and gold balls pick up
-// long crisp highlights and dark edges, the way polished metal reads in a luxury shot.
+// Photo-studio environment for the studio look: a warm ivory room lit by one big softbox
+// up front and above the camera, a dimmer ceiling box, a narrow side strip for a rim and a
+// darker warm floor. Satin balls pick up one large soft window highlight each, like a
+// product render, rather than the hard bands a mirror shows.
 function luxeEnvironment() {
   const env = new THREE.Scene()
   const basic = (r: number, g: number, b: number) =>
     new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide })
-  const panel = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], rotY = 0, rotX = 0) => {
+  const panel = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], look?: [number, number, number], rotY = 0, rotX = 0) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
-    m.position.set(...pos); m.rotation.set(rotX, rotY, 0)
+    m.position.set(...pos)
+    if (look) m.lookAt(...look); else m.rotation.set(rotX, rotY, 0)
     env.add(m)
   }
-  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), basic(0.78, 0.72, 0.63))
+  const room = new THREE.Mesh(new THREE.BoxGeometry(22, 16, 22), basic(0.74, 0.69, 0.61))
   room.position.y = 5
   env.add(room)
-  panel(20, 20, basic(0.34, 0.3, 0.25), [0, -1.9, 0], 0, -Math.PI / 2)
-  // Overhead softbox with a dimmer halo around it
-  panel(16, 12, basic(1.5, 1.4, 1.22), [0, 11.85, 0], 0, Math.PI / 2)
-  panel(11, 6, basic(5.0, 4.7, 4.2), [0, 11.8, 0], 0, Math.PI / 2)
-  // Camera side: two tall strip lights with a dark flag between them
-  for (const x of [-6, 6]) panel(1.5, 10, basic(4.2, 3.95, 3.5), [x, 4.5, 9.8], Math.PI)
-  panel(8, 6, basic(0.03, 0.028, 0.025), [0, 1.5, 9.85], Math.PI)
-  // Warm bounce on the left, a black flag on the right, warm card at the back
-  panel(9, 8, basic(1.7, 1.45, 1.1), [-9.8, 4, -2], Math.PI / 2)
-  panel(5, 10, basic(0.04, 0.036, 0.032), [9.8, 4, 4], -Math.PI / 2)
-  panel(1.2, 10, basic(3.4, 3.2, 2.9), [9.8, 4, -4], -Math.PI / 2)
-  panel(14, 5, basic(1.25, 1.08, 0.86), [0, 3, -9.8])
+  panel(22, 22, basic(0.3, 0.26, 0.22), [0, -2.9, 0], undefined, 0, -Math.PI / 2)
+  // Key: the big front softbox, with a softer halo panel behind it
+  panel(15, 9, basic(1.6, 1.52, 1.38), [0, 9.2, 9.6], [0, 1, 0])
+  panel(11, 6, basic(5.2, 4.95, 4.5), [0, 9, 9.3], [0, 1, 0])
+  // Ceiling box and a warm bounce behind
+  panel(12, 10, basic(2.0, 1.92, 1.75), [0, 12.8, -1], undefined, 0, Math.PI / 2)
+  panel(16, 6, basic(1.15, 1.0, 0.8), [0, 3, -10.8])
+  // Rim strip on the left, a soft dark card low on the right for shape
+  panel(1.6, 11, basic(2.6, 2.45, 2.2), [-10.8, 5, 2], undefined, Math.PI / 2)
+  panel(7, 6, basic(0.22, 0.2, 0.18), [10.8, 1.5, 3], undefined, -Math.PI / 2)
   return env
 }
 
@@ -145,24 +147,26 @@ const LUXE_FINISHES: Record<string, Finish> = {
 function luxeBallMaterial(finish: Finish, vertexColors: boolean) {
   switch (finish) {
     case 'pearl':
-      // Ivory nacre: soft body, glassy coat and a faint rosé sheen towards the edges.
-      // (Thin-film iridescence was tried: invisible at this size and costly per pixel.)
+      // Ivory satin plastic under a soft clear coat, with a faint rosé sheen at the edges.
       return new THREE.MeshPhysicalMaterial({
-        color: '#f0e6dc', roughness: 0.18, metalness: 0, vertexColors,
-        clearcoat: 1, clearcoatRoughness: 0.05,
-        sheen: 0.35, sheenColor: new THREE.Color('#f6dcd6'), sheenRoughness: 0.5,
+        color: '#eee5d7', roughness: 0.46, metalness: 0, vertexColors,
+        clearcoat: 0.65, clearcoatRoughness: 0.16,
+        sheen: 0.3, sheenColor: new THREE.Color('#f6dcd6'), sheenRoughness: 0.6,
       })
     case 'gold':
-      return new THREE.MeshPhysicalMaterial({ color: '#e4c287', metalness: 1, roughness: 0.14, vertexColors })
+      // Soft-polished gold: one broad warm highlight, no mirror bands.
+      return new THREE.MeshPhysicalMaterial({ color: '#e2c48e', metalness: 1, roughness: 0.27, vertexColors })
     case 'chrome':
-      return new THREE.MeshPhysicalMaterial({ color: '#efede9', metalness: 1, roughness: 0.04, vertexColors })
+      // Satin silver rather than mirror chrome.
+      return new THREE.MeshPhysicalMaterial({ color: '#dcdcd9', metalness: 1, roughness: 0.31, vertexColors })
     case 'satin':
-      // Brushed champagne: a broad, soft highlight.
-      return new THREE.MeshPhysicalMaterial({ color: '#dcc6a2', metalness: 1, roughness: 0.34, vertexColors })
+      // Brushed champagne: the softest of the metals.
+      return new THREE.MeshPhysicalMaterial({ color: '#dcc6a2', metalness: 1, roughness: 0.42, vertexColors })
     case 'onyx':
+      // Ink lacquer: dark body, one soft window reflection in the coat.
       return new THREE.MeshPhysicalMaterial({
-        color: '#121110', metalness: 0, roughness: 0.2, vertexColors,
-        clearcoat: 1, clearcoatRoughness: 0.03,
+        color: '#15130f', metalness: 0, roughness: 0.4, vertexColors,
+        clearcoat: 1, clearcoatRoughness: 0.12,
       })
   }
 }
@@ -264,7 +268,7 @@ function makeArmGeometry() {
   s.moveTo(...pts[0])
   for (const p of pts.slice(1)) s.lineTo(...p)
   s.closePath()
-  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.035, bevelSegments: 2 })
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 0.18, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 6 })
   geo.translate(0, 0, -0.09)
   return geo
 }
@@ -313,8 +317,9 @@ function makeGlareTexture() {
 // room, and two soft diagonal streaks. Drawn additively over the finished frame.
 function makeVitrineGlareTexture() {
   const c = document.createElement('canvas')
-  c.width = 1024; c.height = 512
+  c.width = 2048; c.height = 1024
   const g = c.getContext('2d')!
+  g.scale(2, 2)
   const top = g.createLinearGradient(0, 0, 0, 512)
   top.addColorStop(0, 'rgba(255,248,236,0.05)')
   top.addColorStop(0.22, 'rgba(255,248,236,0)')
@@ -322,7 +327,7 @@ function makeVitrineGlareTexture() {
   g.fillRect(0, 0, 1024, 512)
   g.save()
   g.translate(512, 256); g.rotate(-0.85); g.translate(-512, -256)
-  for (const [x, w, a] of [[300, 150, 0.014], [470, 24, 0.03], [515, 8, 0.022], [880, 200, 0.01]] as const) {
+  for (const [x, w, a] of [[300, 150, 0.008], [470, 24, 0.018], [515, 8, 0.012], [880, 200, 0.006]] as const) {
     const grad = g.createLinearGradient(x - w, 0, x + w, 0)
     grad.addColorStop(0, 'rgba(255,250,240,0)')
     grad.addColorStop(0.5, `rgba(255,250,240,${a})`)
@@ -362,10 +367,107 @@ function makeReedNormalTexture() {
   return tex
 }
 
+// Enlarge a small bitmap in ~1.75x steps with high-quality smoothing (one big step blurs
+// more), then apply a light unsharp mask to restore edge crispness.
+function upscaleSharp(img: HTMLImageElement, factor: number) {
+  let src: HTMLCanvasElement | HTMLImageElement = img
+  let w = img.width, h = img.height
+  const tw = Math.round(img.width * factor), th = Math.round(img.height * factor)
+  while (w < tw) {
+    const nw = Math.min(tw, Math.round(w * 1.75)), nh = Math.min(th, Math.round(h * 1.75))
+    const c = document.createElement('canvas')
+    c.width = nw; c.height = nh
+    const g = c.getContext('2d')!
+    g.imageSmoothingEnabled = true
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(src, 0, 0, nw, nh)
+    src = c; w = nw; h = nh
+  }
+  const out = src as HTMLCanvasElement
+  const g = out.getContext('2d', { willReadFrequently: true })!
+  const blurred = document.createElement('canvas')
+  blurred.width = w; blurred.height = h
+  const bg = blurred.getContext('2d', { willReadFrequently: true })!
+  bg.filter = `blur(${(factor * 0.45).toFixed(2)}px)`
+  bg.drawImage(out, 0, 0)
+  const a = g.getImageData(0, 0, w, h), b = bg.getImageData(0, 0, w, h)
+  const amount = 0.7
+  for (let i = 0; i < a.data.length; i += 4) {
+    for (let k = 0; k < 4; k++) {
+      const v = a.data[i + k] + (a.data[i + k] - b.data[i + k]) * amount
+      a.data[i + k] = v < 0 ? 0 : v > 255 ? 255 : v
+    }
+  }
+  g.putImageData(a, 0, 0)
+  return out
+}
+
+// A turned part: a cylinder (or cone) whose two ends have small rounded fillets, so its
+// edges catch a thin highlight like machined metal instead of a razor-sharp CG edge.
+function turned(rTop: number, rBottom: number, h: number, fillet = 0.03, segments = 64) {
+  const f = Math.min(fillet, rTop * 0.5, rBottom * 0.5, h * 0.25)
+  const pts: THREE.Vector2[] = [new THREE.Vector2(0, -h / 2)]
+  const arc = (cx: number, cy: number, a0: number, a1: number) => {
+    for (let i = 0; i <= 5; i++) {
+      const a = a0 + (a1 - a0) * (i / 5)
+      pts.push(new THREE.Vector2(cx + Math.cos(a) * f, cy + Math.sin(a) * f))
+    }
+  }
+  arc(rBottom - f, -h / 2 + f, -Math.PI / 2, 0)
+  arc(rTop - f, h / 2 - f, 0, Math.PI / 2)
+  pts.push(new THREE.Vector2(0, h / 2))
+  return new THREE.LatheGeometry(pts, segments)
+}
+
+// Studio scene render + ambient occlusion in one composer step. The scene goes into its own
+// 4x MSAA target with a depth texture; N8AO reads that (colour and depth) and writes the
+// occluded image into the composer's plain buffer. Only this one target is multisampled:
+// MSAA on every post buffer costs a resolve per pass for nothing.
+// (N8AOPostPass follows pmndrs/postprocessing's (renderer, input, output) signature,
+// three's composer passes (renderer, write, read), hence the explicit call.)
+class SceneAOPass extends Pass {
+  readonly target: THREE.WebGLRenderTarget
+  aoEnabled = true
+  private copy = new FullScreenQuad(new THREE.MeshBasicMaterial())
+  constructor(private scene: THREE.Scene, private camera: THREE.Camera, readonly ao: N8AOPostPass) {
+    super()
+    this.target = new THREE.WebGLRenderTarget(1, 1, {
+      type: THREE.HalfFloatType, samples: 4,
+      depthTexture: new THREE.DepthTexture(1, 1, THREE.UnsignedIntType),
+    })
+    ao.setDepthTexture(this.target.depthTexture)
+  }
+  setSize(width: number, height: number) {
+    this.target.setSize(width, height)
+    this.ao.setSize(width, height)
+  }
+  // Fewer MSAA samples on the lowest tiers (the multisampled HDR target is the costliest
+  // part of the scene render), but never none.
+  set samples(n: number) {
+    if (this.target.samples === n) return
+    this.target.samples = n
+    this.target.dispose()
+  }
+  render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget) {
+    renderer.setRenderTarget(this.target)
+    renderer.clear()
+    renderer.render(this.scene, this.camera)
+    if (this.aoEnabled) {
+      this.ao.renderToScreen = this.renderToScreen
+      this.ao.render(renderer, this.target, writeBuffer)
+    } else {
+      ;(this.copy.material as THREE.MeshBasicMaterial).map = this.target.texture
+      renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)
+      this.copy.render(renderer)
+    }
+  }
+  dispose() { this.target.dispose(); this.copy.dispose() }
+}
+
 function capsuleBetween(a: [number, number], b: [number, number], r: number, mat: THREE.Material) {
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const len = Math.hypot(dx, dy)
-  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 6, 14), mat)
+  const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 10, 28), mat)
   mesh.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0)
   mesh.rotation.z = Math.atan2(dy, dx) - Math.PI / 2
   mesh.castShadow = true
@@ -382,7 +484,11 @@ export class ClawScene {
   private lamp: THREE.PointLight
   private magenta: THREE.PointLight
   private cyan: THREE.PointLight
-  private ballGeo = new THREE.SphereGeometry(1, 40, 28)
+  // Dense enough for clean silhouettes on a 4K panel; the lower tiers swap in a lighter
+  // sphere that is still smooth at 1080p.
+  private ballGeoHigh = new THREE.SphereGeometry(1, 64, 48)
+  private ballGeoLow = new THREE.SphereGeometry(1, 48, 36)
+  private ballGeo = this.ballGeoHigh
   private depth = 12
   private lights = new Float32Array(BALL_CAP).fill(1)
   private frame = 0
@@ -395,7 +501,7 @@ export class ClawScene {
   private pos = new THREE.Vector3()
   private ballMeshes: THREE.InstancedMesh[] = []
   private rigs = new Map<number, ClawRig>()
-  private ao: N8AOPass | null = null
+  private ao: N8AOPostPass | null = null
   private clawMat = new THREE.MeshStandardMaterial({ color: '#d8dadd', metalness: 0.8, roughness: 0.36 })
   private darkMetal = new THREE.MeshStandardMaterial({ color: '#8d9198', metalness: 0.95, roughness: 0.35 })
   private paintMat = new THREE.MeshStandardMaterial({ color: '#2a2236', metalness: 0.5, roughness: 0.35 })
@@ -421,7 +527,25 @@ export class ClawScene {
   private camBase = new THREE.Vector3()
   private camTarget = new THREE.Vector3()
   private frameTimes: number[] = []
-  private quality = 2
+  // 3: everything, supersampled on 1x screens, 4096 shadows. 2: native resolution, 2048
+  // shadows, SMAA on 1x screens. 1: half-res AO, 2x MSAA, no bloom, lens softness or SMAA.
+  // 0: no AO. MSAA stays on throughout, and resolution never drops below the display's own.
+  private quality = 3
+  private slowWindows = 0
+  private warmup = 150
+  private hiddenAt = -1
+  private nativeRatio = Math.min(window.devicePixelRatio || 1, 2)
+  // Extra render scale on low-density screens (a 1080p TV): 1.5x, then filtered down.
+  private supersample = 1
+  private viewW = 1; private viewH = 1
+  private sceneAO: SceneAOPass | null = null
+  private softFocus: SoftFocusPass | null = null
+  private smaa: SMAAPass | null = null
+  // Shadow maps re-render only while something moves (the 4096 map is the costliest pass).
+  private shadowHold = 0
+  private shadowFrame = -100
+  private shadowRef = new Float32Array(0)
+  private probed = false
   private shade = new THREE.Color()
   private prizes = new Map<number, number>()
   private pendingPrizes: PrizeView[] | null = null
@@ -435,8 +559,9 @@ export class ClawScene {
 
   constructor(private canvas: HTMLCanvasElement, private brand = '', private look: Look = 'studio') {
     const studio = look === 'studio'
+    if (studio && this.nativeRatio < 1.5) this.supersample = 1.5
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.setPixelRatio(this.nativeRatio)
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     // Neutral keeps the ivory creamy and the gold warm; AgX greyed the walls and ACES
     // turned them a cold white.
@@ -456,11 +581,11 @@ export class ClawScene {
       : new THREE.HemisphereLight('#e2d4ff', '#2c1c40', 0.55))
     this.sun = new THREE.DirectionalLight(studio ? '#fff8ee' : '#ffffff', studio ? 1.8 : 2.4)
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(2048, 2048)
-    this.sun.shadow.bias = -0.0006
+    this.sun.shadow.mapSize.set(studio ? 4096 : 2048, studio ? 4096 : 2048)
+    this.sun.shadow.bias = -0.0004
     this.sun.shadow.normalBias = 0.02
-    this.sun.shadow.radius = studio ? 18 : 10
-    this.sun.shadow.blurSamples = 24
+    this.sun.shadow.radius = studio ? 30 : 10
+    this.sun.shadow.blurSamples = studio ? 12 : 24
     this.scene.add(this.sun, this.sun.target)
     this.lamp = new THREE.PointLight(studio ? '#ffd7a3' : '#cdb4ff', 60, 0, 1.6)
     this.magenta = new THREE.PointLight('#ff4fd0', studio ? 0 : 40, 0, 1.6)
@@ -470,24 +595,32 @@ export class ClawScene {
     if (studio) {
       // Polished champagne brass for the claw and rail, ink lacquer for the carriage and
       // spring, dark bronze for the cable and hinges.
-      this.clawMat = new THREE.MeshPhysicalMaterial({ color: BRASS, metalness: 1, roughness: 0.2 })
-      this.darkMetal = new THREE.MeshStandardMaterial({ color: '#3a3128', metalness: 0.85, roughness: 0.3 })
+      // Machined brass: satin rather than mirror, like a turned part.
+      this.clawMat = new THREE.MeshPhysicalMaterial({ color: BRASS, metalness: 1, roughness: 0.24 })
+      this.darkMetal = new THREE.MeshStandardMaterial({ color: '#3a3128', metalness: 0.85, roughness: 0.34 })
       this.paintMat = new THREE.MeshPhysicalMaterial({ color: INK, metalness: 0, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
     }
 
-    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
+    // 4x MSAA HDR target with a depth texture, so AO and lens softness can reuse the
+    // scene's own depth instead of rendering it again.
+    // Neon: a 4x MSAA HDR composer as before. Studio: plain HDR post buffers; the scene
+    // itself is multisampled inside SceneAOPass.
+    const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: studio ? 0 : 4 })
     this.composer = new EffectComposer(this.renderer, target)
+    if (!studio) this.composer.addPass(new RenderPass(this.scene, this.camera))
     if (studio) {
-      // Screen-space ambient occlusion: the dark, soft contact shadows between balls
+      // Full-resolution screen-space AO: the deep, soft contact shadows between balls
       // that make a pile read like a product photo.
-      this.ao = new N8AOPass(this.scene, this.camera, 1, 1)
+      this.ao = new N8AOPostPass(this.scene, this.camera, 1, 1)
       Object.assign(this.ao.configuration, {
-        aoRadius: 1.3, distanceFalloff: 0.7, intensity: 3.4,
-        color: new THREE.Color('#3b2a18'), gammaCorrection: false, halfRes: true,
+        aoRadius: 1.15, distanceFalloff: 0.45, intensity: 3.8, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 10,
+        color: new THREE.Color('#3b2a18'), gammaCorrection: false, halfRes: false,
       })
-      this.composer.addPass(this.ao)
-    } else {
-      this.composer.addPass(new RenderPass(this.scene, this.camera))
+      this.sceneAO = new SceneAOPass(this.scene, this.camera, this.ao)
+      this.composer.addPass(this.sceneAO)
+      this.softFocus = new SoftFocusPass(this.camera, 1.6, 26, 34)
+      this.softFocus.depthTexture = this.sceneAO.target.depthTexture
+      this.composer.addPass(this.softFocus)
     }
     // Shallow enough that the logo on the back wall stays legible.
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 30, aperture: 0.00018, maxblur: 0.0028 })
@@ -515,15 +648,22 @@ export class ClawScene {
       ;(this.finish.uniforms.grain as THREE.IUniform<number>).value = 0
     }
     this.composer.addPass(this.finish)
+    if (studio) {
+      // Catches what MSAA misses: shading edges and thin specular lines.
+      this.smaa = new SMAAPass()
+      this.composer.addPass(this.smaa)
+    }
+    this.applyQuality()
   }
 
   start() {
     const loop = () => {
       this.raf = requestAnimationFrame(loop)
       const now = performance.now()
-      const dt = Math.min(0.05, (now - this.last) / 1000)
+      const raw = now - this.last
+      const dt = Math.min(0.05, raw / 1000)
       this.last = now
-      this.tick(dt)
+      this.tick(dt, raw)
     }
     this.raf = requestAnimationFrame(loop)
   }
@@ -534,9 +674,17 @@ export class ClawScene {
     this.renderer.dispose()
   }
 
+  // Effective render scale: the display's own density, times the supersample factor at
+  // the top quality tier. Never below native.
+  private renderScale() {
+    return this.nativeRatio * (this.quality >= 3 ? this.supersample : 1)
+  }
+
   resize(width: number, height: number) {
+    this.viewW = width; this.viewH = height
+    this.renderer.setPixelRatio(this.nativeRatio)
     this.renderer.setSize(width, height, false)
-    this.composer.setPixelRatio(this.renderer.getPixelRatio())
+    this.composer.setPixelRatio(this.renderScale())
     this.composer.setSize(width, height)
     this.camera.aspect = width / height
     // A box shaped like the screen, deep enough to read in 3D, sized so the
@@ -694,9 +842,10 @@ export class ClawScene {
     const img = new Image()
     img.onload = () => {
       const padX = 0.15, padY = 0.5
+      const logo = upscaleSharp(img, 3)
       const c = document.createElement('canvas')
-      c.width = Math.round(img.width * (1 + padX * 2))
-      c.height = Math.round(img.height * (1 + padY * 2))
+      c.width = Math.round(logo.width * (1 + padX * 2))
+      c.height = Math.round(logo.height * (1 + padY * 2))
       const g = c.getContext('2d')!
       const enamel = g.createLinearGradient(0, 0, 0, c.height)
       enamel.addColorStop(0, '#26231f')
@@ -704,10 +853,8 @@ export class ClawScene {
       g.fillStyle = enamel
       g.fillRect(0, 0, c.width, c.height)
       // Logo, with its pure white warmed to ivory so it sits with the cabinet.
-      const l = document.createElement('canvas')
-      l.width = img.width; l.height = img.height
+      const l = logo
       const lg = l.getContext('2d')!
-      lg.drawImage(img, 0, 0)
       const px = lg.getImageData(0, 0, l.width, l.height)
       for (let i = 0; i < px.data.length; i += 4) {
         const r = px.data[i], gg = px.data[i + 1], b = px.data[i + 2]
@@ -715,7 +862,7 @@ export class ClawScene {
       }
       lg.putImageData(px, 0, 0)
       g.imageSmoothingQuality = 'high'
-      g.drawImage(l, img.width * padX, img.height * padY)
+      g.drawImage(l, l.width * padX, l.height * padY)
       // Engraved double hairline inset from the edge
       const inset = c.height * 0.1
       g.strokeStyle = 'rgba(196, 160, 104, 0.85)'
@@ -728,6 +875,7 @@ export class ClawScene {
       const tex = new THREE.CanvasTexture(c)
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
+      tex.minFilter = THREE.LinearMipmapLinearFilter
 
       const pw = w, ph = w * c.height / c.width
       const bezel = new THREE.Mesh(new RoundedBoxGeometry(pw + 0.28, ph + 0.28, 0.16, 5, 0.1), this.clawMat)
@@ -744,7 +892,7 @@ export class ClawScene {
       face.position.z = 0.065
       plaque.add(bezel, face)
       for (const x of [-1, 1]) {
-        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.3, 16), this.clawMat)
+        const pin = new THREE.Mesh(turned(0.07, 0.07, 0.3, 0.02, 32), this.clawMat)
         pin.rotation.x = Math.PI / 2
         pin.position.set(x * pw * 0.42, 0, -0.2)
         plaque.add(pin)
@@ -756,15 +904,15 @@ export class ClawScene {
   // Wall gradient for the studio look: porcelain under the light, warm sand lower down.
   private warmWallTexture() {
     const c = document.createElement('canvas')
-    c.width = 64; c.height = 512
+    c.width = 8; c.height = 2048
     const g = c.getContext('2d')!
-    const grad = g.createLinearGradient(0, 0, 0, 512)
+    const grad = g.createLinearGradient(0, 0, 0, 2048)
     grad.addColorStop(0, '#fffefb')
-    grad.addColorStop(0.4, '#faf6ee')
-    grad.addColorStop(0.75, '#f2ebdf')
-    grad.addColorStop(1, '#e9dfcf')
+    grad.addColorStop(0.35, '#f7f2e8')
+    grad.addColorStop(0.7, '#e9e0cf')
+    grad.addColorStop(1, '#d9ccb4')
     g.fillStyle = grad
-    g.fillRect(0, 0, 64, 512)
+    g.fillRect(0, 0, 8, 2048)
     const tex = new THREE.CanvasTexture(c)
     tex.colorSpace = THREE.SRGBColorSpace
     return tex
@@ -788,6 +936,7 @@ export class ClawScene {
     }
     const reeds = makeReedNormalTexture()
     reeds.repeat.set(bw / 1.6, 1)
+    reeds.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
     plane(bw, bh, wall(0.42, { normalMap: reeds, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.75 }), [0, bh / 2, -d / 2], [0, 0, 0])
     plane(d, bh, wall(0.34), [-bw / 2, bh / 2, 0], [0, Math.PI / 2, 0])
     plane(d, bh, wall(0.34), [bw / 2, bh / 2, 0], [0, -Math.PI / 2, 0])
@@ -894,6 +1043,7 @@ export class ClawScene {
   }
 
   private buildBox() {
+    this.shadowHold = 3
     this.box.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() })
     this.box.clear()
     if (this.look === 'studio') { this.buildStudioBox(); return }
@@ -1088,7 +1238,7 @@ export class ClawScene {
       }
     }
 
-    const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 8)
+    const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 20)
     cableGeo.translate(0, -0.5, 0)
     const cable = new THREE.Mesh(cableGeo, this.darkMetal)
     cable.castShadow = true
@@ -1099,15 +1249,15 @@ export class ClawScene {
     swing.add(head)
 
     // Top collar, centre rod and coil spring (spring tinted with the player colour)
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.12, 32), this.clawMat)
+    const collar = new THREE.Mesh(turned(0.55, 0.55, 0.12, 0.035), this.clawMat)
     collar.position.y = 2.45
-    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.4, 12), this.clawMat)
+    const rod = new THREE.Mesh(turned(0.14, 0.14, 2.4, 0.03, 40), this.clawMat)
     rod.position.y = 1.25
     head.add(collar, rod)
     if (studio) {
       // Jewel ring under the collar: the player's colour as a lit gemstone band.
       const band = new THREE.Mesh(
-        new THREE.TorusGeometry(0.5, 0.06, 12, 48),
+        new THREE.TorusGeometry(0.5, 0.06, 20, 96),
         new THREE.MeshStandardMaterial({ color: jewel, emissive: jewel, emissiveIntensity: 2.4, roughness: 0.2 }),
       )
       band.rotation.x = Math.PI / 2
@@ -1119,7 +1269,7 @@ export class ClawScene {
     const springMat = studio
       ? new THREE.MeshPhysicalMaterial({ color: '#b8965c', metalness: 1, roughness: 0.32 })
       : new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 })
-    const ringGeo = new THREE.TorusGeometry(0.34, studio ? 0.08 : 0.16, 12, 32)
+    const ringGeo = new THREE.TorusGeometry(0.34, studio ? 0.08 : 0.16, 18, 64)
     for (let i = 0; i < 8; i++) {
       const ring = new THREE.Mesh(ringGeo, springMat)
       ring.rotation.x = Math.PI / 2
@@ -1129,10 +1279,10 @@ export class ClawScene {
     }
 
     // Hub
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.4, 0.55, 32), this.clawMat)
+    const hub = new THREE.Mesh(turned(0.5, 0.4, 0.55, 0.06), this.clawMat)
     hub.position.y = 0.05
     hub.castShadow = true
-    const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.4, 8), this.clawMat)
+    const pin = new THREE.Mesh(turned(0.07, 0.07, 1.4, 0.03, 32), this.clawMat)
     pin.position.y = -0.7
     head.add(hub, pin)
 
@@ -1149,7 +1299,7 @@ export class ClawScene {
       const plate = new THREE.Mesh(this.armGeo, this.clawMat)
       plate.castShadow = true
       arm.add(plate)
-      const hinge = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 20), this.darkMetal)
+      const hinge = new THREE.Mesh(turned(0.14, 0.14, 0.34, 0.035, 48), this.darkMetal)
       hinge.rotation.x = Math.PI / 2
       hinge.position.set(0.95, -0.34, 0)
       arm.add(hinge, capsuleBetween([0.1, -0.78], [0.87, -0.86], 0.06, this.clawMat))
@@ -1334,34 +1484,148 @@ export class ClawScene {
     const d = this.camera.position.distanceTo(target)
     this.focus += (d - this.focus) * Math.min(1, dt * 3)
     ;(this.bokeh.uniforms as Record<string, THREE.IUniform<number>>).focus.value = this.focus
+    if (this.softFocus) this.softFocus.focus = this.focus
   }
 
-  // Step quality down on slow devices: first drop depth of field, then all post effects.
-  private adaptQuality(dt: number) {
+  // Step quality down on slow devices, shedding effects in order of cost/benefit. The
+  // render resolution never goes below the display's own: only the supersampling is shed.
+  private adaptQuality(rawMs: number) {
     if (this.quality === 0) return
-    this.frameTimes.push(dt * 1000)
+    // Ignore throttled or hidden frames (background tab, screen asleep) and the first
+    // seconds while shaders compile; they say nothing about the GPU.
+    if (document.hidden || rawMs > 250) { this.frameTimes = []; this.hiddenAt = this.frame; return }
+    if (this.warmup > 0 || this.frame - this.hiddenAt < 60) { this.warmup--; return }
+    this.frameTimes.push(rawMs)
     if (this.frameTimes.length < 120) return
-    const sorted = this.frameTimes.slice(20).sort((a, b) => a - b)
+    const sorted = this.frameTimes.sort((a, b) => a - b)
     this.frameTimes = []
-    if (sorted[Math.floor(sorted.length / 2)] < 24) return
+    // Below ~50 fps for two windows in a row: step down one tier.
+    if (sorted[Math.floor(sorted.length / 2)] < 20) { this.slowWindows = 0; return }
+    if (++this.slowWindows < 2) return
+    this.slowWindows = 0
     this.quality--
-    if (this.quality === 1) {
+    this.applyQuality()
+  }
+
+  private applyQuality() {
+    const q = this.quality
+    // Exposed for diagnostics: which tier the screen settled on and its render scale.
+    this.canvas.dataset.quality = String(q)
+    this.canvas.dataset.renderScale = String(this.renderScale())
+    this.composer.setPixelRatio(this.renderScale())
+    this.composer.setSize(this.viewW, this.viewH)
+    if (this.look === 'studio') {
+      this.bloom.enabled = q >= 2
+      if (this.softFocus) this.softFocus.enabled = q >= 2
+      if (this.sceneAO) {
+        this.sceneAO.aoEnabled = q >= 1
+        this.sceneAO.samples = q >= 2 ? 4 : 2
+      }
+      const geo = q >= 2 ? this.ballGeoHigh : this.ballGeoLow
+      if (geo !== this.ballGeo) {
+        for (const m of this.ballMeshes) if (m.geometry === this.ballGeo) m.geometry = geo
+        this.ballGeo = geo
+      }
+      if (this.ao) {
+        Object.assign(this.ao.configuration, q >= 2
+          ? { aoSamples: 16, denoiseSamples: 8, halfRes: false }
+          : { aoSamples: 8, denoiseSamples: 4, halfRes: true })
+      }
+      this.sun.shadow.blurSamples = q >= 2 ? 12 : 8
+      // 4096 shadow map on the top tier, 2048 below with half the blur radius (same softness
+      // in world units); a soft, blurred shadow looks the same either way.
+      const size = q >= 3 ? 4096 : 2048
+      if (this.sun.shadow.mapSize.x !== size) {
+        this.sun.shadow.mapSize.set(size, size)
+        this.sun.shadow.map?.dispose()
+        this.sun.shadow.map = null
+        this.sun.shadow.mapPass?.dispose()
+        this.sun.shadow.mapPass = null
+      }
+      this.sun.shadow.radius = size === 4096 ? 30 : 15
+      // MSAA handles geometry; SMAA only earns its cost on a 1x screen without supersampling.
+      if (this.smaa) this.smaa.enabled = q >= 2 && this.renderScale() < 1.5
+      this.shadowHold = 2
+    } else if (q <= 2) {
       this.bokeh.enabled = false
-      if (this.look === 'studio') this.bloom.enabled = false
       // Transmission costs a second scene render; a faint transparent pane looks close enough.
       this.glassMat.transmission = 0
       this.glassMat.transparent = true
       this.glassMat.opacity = 0.1
       this.glassMat.needsUpdate = true
-      if (this.ao) Object.assign(this.ao.configuration, { aoSamples: 8, denoiseSamples: 4 })
-      this.renderer.setPixelRatio(1)
-      this.composer.setPixelRatio(1)
     }
+  }
+
+  // Re-render the shadow map only while the claw is out or balls are still moving.
+  // Every frame while a claw is out; otherwise only when a ball has visibly shifted since
+  // the last shadow render (the pile creeps slowly forever), and at most every 6th frame.
+  private updateShadowMap() {
+    if (this.look !== 'studio') return
+    const sm = this.renderer.shadowMap
+    sm.autoUpdate = false
+    const w = this.world
+    let update = this.rigs.size > 0 || this.shadowHold > 0
+    if (!update && this.frame - this.shadowFrame >= 6) {
+      if (this.shadowRef.length < w.n * 3) update = true
+      else {
+        for (let i = 0; i < w.n; i++) {
+          const dx = w.px[i] - this.shadowRef[i * 3], dy = w.py[i] - this.shadowRef[i * 3 + 1], dz = w.pz[i] - this.shadowRef[i * 3 + 2]
+          if (dx * dx + dy * dy + dz * dz > 0.0025) { update = true; break }
+        }
+      }
+    }
+    if (!update) return
+    if (this.shadowHold > 0) this.shadowHold--
+    sm.needsUpdate = true
+    this.shadowFrame = this.frame
+    if (this.shadowRef.length < w.n * 3) this.shadowRef = new Float32Array(w.cap * 3)
+    for (let i = 0; i < w.n; i++) {
+      this.shadowRef[i * 3] = w.px[i]; this.shadowRef[i * 3 + 1] = w.py[i]; this.shadowRef[i * 3 + 2] = w.pz[i]
+    }
+  }
+
+  private renderFrame(dt: number) {
+    // Studio always goes through the composer (its lowest tier just drops AO); neon's
+    // lowest tier renders straight to the canvas.
+    if (this.quality > 0 || this.sceneAO) {
+      this.composer.render(dt)
+    } else {
+      this.renderer.render(this.scene, this.camera)
+    }
+  }
+
+  // Once, shortly after start: time a few fully synchronised frames (worst case, shadows
+  // re-rendered each time) and step down until a frame fits comfortably in 60 fps. rAF
+  // timing cannot do this, because vsync hides any headroom.
+  private probeGpu() {
+    if (this.look !== 'studio') return
+    const gl = this.renderer.getContext()
+    const px = new Uint8Array(4)
+    const time = (n: number) => {
+      const t = performance.now()
+      for (let i = 0; i < n; i++) {
+        this.renderer.shadowMap.needsUpdate = true
+        this.renderFrame(0.016)
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px)
+      }
+      return (performance.now() - t) / n
+    }
+    time(2)
+    let ms = time(5)
+    // Synchronised timing has no CPU/GPU overlap, so it reads high: a frame measured at
+    // ~16 ms here still holds 60 fps in the normal pipelined loop.
+    while (ms > 16 && this.quality > 1) {
+      this.quality--
+      this.applyQuality()
+      time(2)
+      ms = time(5)
+    }
+    this.canvas.dataset.probeMs = ms.toFixed(1)
   }
 
   // ---------- frame ----------
 
-  private tick(dt: number) {
+  private tick(dt: number, rawMs = dt * 1000) {
     if (this.pendingPrizes && this.box.children.length > 0) {
       this.applyPrizes(this.pendingPrizes)
       this.pendingPrizes = null
@@ -1396,14 +1660,18 @@ export class ClawScene {
     this.breatheCamera()
     this.updateFocus(dt)
     ;(this.finish.uniforms.time as THREE.IUniform<number>).value = this.time
-    if (this.quality > 0) this.composer.render(dt)
-    else this.renderer.render(this.scene, this.camera)
+    this.updateShadowMap()
+    if (!this.probed && this.frame > 45 && !document.hidden && this.world.n > 0) {
+      this.probed = true
+      this.probeGpu()
+    }
+    this.renderFrame(dt)
     if (this.vitrineGlare) {
       this.renderer.autoClear = false
       this.renderer.render(this.overlay, this.camera)
       this.renderer.autoClear = true
     }
-    this.adaptQuality(dt)
+    this.adaptQuality(rawMs)
 
     if (this.onFrame) {
       const rect = this.canvas.getBoundingClientRect()
