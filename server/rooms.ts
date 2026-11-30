@@ -3,7 +3,7 @@ import {
   campaignInfo, campaignState, getCampaignById, getCampaignBySlug, resolveDefaultCampaign, type CampaignRow,
 } from './campaigns'
 import { drawPrize } from './prizes'
-import { endPlay, findPlayerByToken, playsToday, startPlay, type PlayerRow } from './players'
+import { endPlay, findPlayerByToken, participation, startPlay, type PlayerRow } from './players'
 import { THEMES, isTheme, type BallKind } from './themes'
 import { parisDay } from './time'
 
@@ -39,8 +39,11 @@ interface Ball {
 
 interface ControllerData {
   player: PlayerRow
-  plays: { day: string; count: number }
 }
+
+/** What a person has used of their participation; shared by all their phones in the room. */
+interface Usage { day: string; today: number; total: number; won: boolean }
+export type LimitReason = 'won' | 'total' | 'daily'
 
 // ---- Constants ----
 
@@ -74,6 +77,7 @@ export class Room {
   private theme: string
   private themeOverride: string | null = null
   private members = new Set<string>()
+  private usage = new Map<string, Usage>()
   private loop: ReturnType<typeof setInterval>
   private refresher: ReturnType<typeof setInterval>
   private dropTimer: ReturnType<typeof setTimeout> | null = null
@@ -142,9 +146,14 @@ export class Room {
   }
 
   async addController(socket: Socket, player: PlayerRow) {
-    const max = this.campaign.max_plays_per_player_per_day
-    const data: ControllerData = { player, plays: { day: parisDay(), count: max ? await playsToday(player.id) : 0 } }
+    const db = await participation(player.id)
     if (!socket.connected) return
+    const mem = this.usageOf(player.id)
+    // Plays started in this room may not be written yet: keep the higher count.
+    this.usage.set(player.id, {
+      day: mem.day, today: Math.max(mem.today, db.today), total: Math.max(mem.total, db.total), won: mem.won || db.won,
+    })
+    const data: ControllerData = { player }
     socket.data = data
     this.join(socket)
     socket.emit('profile', { firstName: player.first_name })
@@ -219,28 +228,44 @@ export class Room {
     this.emit('prizes', this.balls)
   }
 
-  // ---- Plays and daily limit ----
+  // ---- Participation: one gift per person, total and daily play caps ----
 
-  private canStartPlay(socketId: string) {
-    const max = this.campaign.max_plays_per_player_per_day
-    if (!max) return true
-    const d = this.data(socketId)
-    if (!d) return false
+  private usageOf(playerId: string): Usage {
     const today = parisDay()
-    if (d.plays.day !== today) d.plays = { day: today, count: 0 }
-    return d.plays.count < max
+    let u = this.usage.get(playerId)
+    if (!u) { u = { day: today, today: 0, total: 0, won: false }; this.usage.set(playerId, u) }
+    if (u.day !== today) { u.day = today; u.today = 0 }
+    return u
   }
 
+  /** Why this phone's player may not start another turn, or null if they may. */
+  private limitReason(socketId: string): LimitReason | null {
+    const d = this.data(socketId)
+    if (!d) return 'total'
+    const u = this.usageOf(d.player.id)
+    if (u.won) return 'won'
+    const total = this.campaign.max_plays_per_player
+    if (total && u.total >= total) return 'total'
+    const daily = this.campaign.max_plays_per_player_per_day
+    if (daily && u.today >= daily) return 'daily'
+    return null
+  }
+
+  private canStartPlay(socketId: string) { return this.limitReason(socketId) === null }
+
   private sendLimit(socketId: string) {
-    this.sock(socketId)?.emit('limit_reached', { max: this.campaign.max_plays_per_player_per_day })
+    const reason = this.limitReason(socketId) ?? 'total'
+    const max = reason === 'daily' ? this.campaign.max_plays_per_player_per_day
+      : reason === 'total' ? this.campaign.max_plays_per_player : 1
+    this.sock(socketId)?.emit('limit_reached', { reason, max })
   }
 
   private beginPlay(socketId: string): Promise<string | null> {
     const d = this.data(socketId)
     if (!d) return Promise.resolve(null)
-    const today = parisDay()
-    if (d.plays.day !== today) d.plays = { day: today, count: 0 }
-    d.plays.count++
+    const u = this.usageOf(d.player.id)
+    u.today++
+    u.total++
     return startPlay(this.campaign.id, d.player.id).catch(e => { console.error('[room] startPlay', e); return null })
   }
 
@@ -361,6 +386,11 @@ export class Room {
       res = await drawPrize({ campaignId: this.campaign.id, playerId, playId: p.playId ? await p.playId : null })
     } catch (e) {
       console.error('[room] draw failed', e)
+    }
+    if (res) {
+      // One gift per person: the participation ends with this turn, freeing the claw.
+      this.usageOf(playerId).won = true
+      if (this.players.get(socketId) === p) p.timeLeft = Math.min(p.timeLeft, 0)
     }
     // No claim code in the room broadcast: anyone can open a screen socket.
     this.emit('win', { prize: ball, score, slot, name, gift: res ? { name: res.prize.name } : null })

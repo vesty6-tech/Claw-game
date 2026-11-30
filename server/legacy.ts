@@ -4,6 +4,7 @@ import { randomUUID } from 'crypto'
 import type { Db } from './db'
 import { claimCode } from './prizes'
 import { TERMS_VERSION } from './players'
+import { emailKey } from './email'
 
 interface LegacyRegistration {
   id: string
@@ -83,10 +84,10 @@ export async function bootstrapData(db: Db, dataDir: string, now = new Date()) {
     const codes = new Set<string>()
     for (const r of byEmail.values()) {
       const p = (await q.query<{ id: string }>(
-        `INSERT INTO players (campaign_id, token, first_name, email, marketing_opt_in, terms_version, accepted_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        `INSERT INTO players (campaign_id, token, first_name, email, email_key, marketing_opt_in, terms_version, accepted_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
         [c.id, UUID.test(r.token) ? r.token : randomUUID(), String(r.firstName ?? '').slice(0, 40) || 'Joueur', r.email,
-          r.marketingOptIn === true, r.termsVersion || TERMS_VERSION, r.first])).rows[0]
+          emailKey(r.email), r.marketingOptIn === true, r.termsVersion || TERMS_VERSION, r.first])).rows[0]
       for (const w of r.allWins) {
         let code = claimCode()
         while (codes.has(code)) code = claimCode()

@@ -30,7 +30,7 @@ export async function makeCampaign(over: Record<string, unknown> = {}) {
 export async function makePlayer(campaignId: string, email = `p${++n}@ex.com`) {
   const { db } = await import('../server/db')
   const r = await db().query<{ id: string; token: string }>(
-    `INSERT INTO players (campaign_id, token, first_name, email, terms_version) VALUES ($1, gen_random_uuid(), 'Test', $2, 'v') RETURNING id, token`,
+    `INSERT INTO players (campaign_id, token, first_name, email, email_key, terms_version) VALUES ($1, gen_random_uuid(), 'Test', $2, $2, 'v') RETURNING id, token`,
     [campaignId, email])
   return r.rows[0]
 }

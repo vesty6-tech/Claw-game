@@ -1,7 +1,8 @@
-import type { Db } from './db'
+import type { Db, Queryable } from './db'
+import { emailKey } from './email'
 
 // Append-only list: never edit a shipped migration, add a new one.
-const MIGRATIONS: { version: number; name: string; sql: string }[] = [
+const MIGRATIONS: { version: number; name: string; sql: string; after?: (q: Queryable) => Promise<void> }[] = [
   {
     version: 1,
     name: 'campaigns, prizes, players, plays, wins',
@@ -75,6 +76,31 @@ const MIGRATIONS: { version: number; name: string; sql: string }[] = [
       CREATE INDEX IF NOT EXISTS wins_player_idx ON wins (player_id);
     `,
   },
+  {
+    version: 2,
+    name: 'one participation per person: total play cap, email key, device links',
+    sql: `
+      ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS max_plays_per_player int NULL
+        CHECK (max_plays_per_player IS NULL OR max_plays_per_player > 0);
+      ALTER TABLE players ADD COLUMN IF NOT EXISTS email_key text NULL;
+      CREATE INDEX IF NOT EXISTS players_email_key_idx ON players (campaign_id, email_key);
+
+      CREATE TABLE IF NOT EXISTS player_devices (
+        campaign_id uuid NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+        device_id text NOT NULL,
+        player_id uuid NOT NULL REFERENCES players(id) ON DELETE CASCADE,
+        first_seen timestamptz NOT NULL DEFAULT now(),
+        ip text NULL,
+        user_agent text NULL,
+        PRIMARY KEY (campaign_id, device_id)
+      );
+      CREATE INDEX IF NOT EXISTS player_devices_player_idx ON player_devices (player_id)
+    `,
+    after: async q => {
+      const rows = (await q.query<{ id: string; email: string }>('SELECT id, email FROM players WHERE email_key IS NULL')).rows
+      for (const r of rows) await q.query('UPDATE players SET email_key = $2 WHERE id = $1', [r.id, emailKey(r.email)])
+    },
+  },
 ]
 
 export async function migrate(db: Db) {
@@ -87,6 +113,7 @@ export async function migrate(db: Db) {
       const done = await q.query('SELECT 1 FROM schema_migrations WHERE version = $1', [m.version])
       if (done.rows.length) return
       for (const stmt of m.sql.split(';').map(s => s.trim()).filter(Boolean)) await q.query(stmt)
+      await m.after?.(q)
       await q.query('INSERT INTO schema_migrations (version, name) VALUES ($1, $2)', [m.version, m.name])
       console.log(`[db] migration ${m.version} applied: ${m.name}`)
     })
