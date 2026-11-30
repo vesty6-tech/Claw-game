@@ -196,7 +196,8 @@ export default function SlicePad({ auth, campaign, onSignOut, onCampaign }: PadP
       const current = latestOrientation.current, zero = neutral.current
       if (!current || !zero || !playingRef.current) return
       const target = {
-        x: clamp(.5 + angleDelta(current.alpha, zero.alpha) / 50),
+        // Alpha increases on a left turn, while stage x increases to the right.
+        x: clamp(.5 - angleDelta(current.alpha, zero.alpha) / 50),
         y: clamp(.5 + (current.beta - zero.beta) / 30),
       }
       smooth.current = {
