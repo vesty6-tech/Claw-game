@@ -72,7 +72,7 @@ const CSS = PLATE_CSS + `
 .dpad .arm { position: absolute; width: 52px; height: 52px; border: 0; background: transparent; color: var(--ink);
   display: grid; place-items: center; border-radius: 12px; touch-action: none; cursor: pointer;
   transition: background-color .15s ease-out, color .15s ease-out, transform .15s ease-out; }
-.dpad .arm.down { background: rgba(176,141,87,.18); color: var(--gold-deep); transform: scale(.94); }
+.dpad .arm.down { background: rgba(176,141,87,.24); box-shadow: inset 0 2px 6px rgba(60,45,25,.2); color: var(--gold-deep); transform: scale(.94); }
 .dpad .arm:disabled { color: rgba(28,26,23,.22); cursor: default; }
 .dpad .arm:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
 .dpad .hub { position: absolute; left: 52px; top: 52px; width: 52px; height: 52px; display: grid; place-items: center; pointer-events: none; }
