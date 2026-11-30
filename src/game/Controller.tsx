@@ -283,22 +283,26 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
         buzz(90)
       }
       clearTimeout(resultTimer)
-      resultTimer = setTimeout(() => setResult(null), r.gift ? 9000 : 2400)
+      // A won gift stays on screen (with its claim code) until the player presses a button;
+      // "Pas de chance" fades on its own.
+      if (!r.gift) resultTimer = setTimeout(() => setResult(null), 2400)
     })
     return () => { clearTimeout(resultTimer); socket.disconnect() }
   }, [buzz, auth.token, slug])
 
   const sendMove = useCallback((dir: 'left' | 'right' | 'stop') => {
     socketRef.current?.emit('move', { dir })
-    if (dir !== 'stop') buzz(20, true)
+    if (dir !== 'stop') { buzz(20, true); setResult(null) }
   }, [buzz])
 
   const sendGrab = useCallback(() => {
     socketRef.current?.emit('grab')
     buzz(60, true)
+    setResult(null)
   }, [buzz])
 
   const sendRequeue = useCallback(() => {
+    setResult(null)
     socketRef.current?.emit('requeue')
     setScreen('waiting'); setQueuePosition(0)
     buzz(40, true)
@@ -347,7 +351,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
 
           <div className="ab">
             <HoldButton
-              className="btn set b round" label="B — aide" onDown={() => { buzz(15, true); setHelp(h => !h) }}
+              className="btn set b round" label="B — aide" onDown={() => { buzz(15, true); if (result) setResult(null); else setHelp(h => !h) }}
               style={{ left: 6, top: 66, width: 66, height: 66 }}
             ><span className="stone">B</span></HoldButton>
             <span className="label" style={{ left: 39, top: 142 }}>Aide</span>
@@ -388,6 +392,22 @@ const ballStyle = (color: string, size: number): CSSProperties => ({
   boxShadow: '0 0 0 4px #FBF8F2, 0 0 0 5px #B08D57, 0 18px 28px -14px rgba(60,45,25,.55)',
 })
 
+/** Claim codes won on this phone (kept in localStorage), shown whenever the claw isn't in hand. */
+function MyWins({ wins }: { wins: WonGift[] }) {
+  if (!wins.length) return null
+  return (
+    <div style={{ width: '100%', marginTop: 14, borderTop: '1px solid rgba(176,141,87,.35)', paddingTop: 9, display: 'grid', gap: 5, textAlign: 'left' }}>
+      <div className="k" style={{ textAlign: 'center' }}>Mes gains · à présenter au stand</div>
+      {wins.slice(-3).map(w => (
+        <div key={w.claimCode} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13.5 }}>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
+          <b className="num" style={{ letterSpacing: '.14em' }}>{w.claimCode}</b>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function ScreenContent(p: ScreenProps) {
   if (p.result?.gift) {
     return (
@@ -398,6 +418,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="rule" style={{ margin: '12px auto' }} />
         {p.result.claimCode && <div className="code num" aria-label={`Code ${p.result.claimCode.split('').join(' ')}`}>{p.result.claimCode}</div>}
         <div className="sub" style={{ fontSize: 13, marginTop: 9 }}>Présentez ce code au stand</div>
+        <div className="k" style={{ marginTop: 12, opacity: .8 }}>Code gardé dans Aide · B</div>
       </div>
     )
   }
@@ -420,17 +441,7 @@ function ScreenContent(p: ScreenProps) {
         <div><span className="key">◀ ▶</span>déplacer la pince</div>
         <div><span className="key">A</span>descendre et attraper</div>
         <div className="sub" style={{ justifySelf: 'center', marginTop: 2 }}>{TURN_DURATION} s par tour · 3 joueurs max</div>
-        {p.wins.length > 0 && (
-          <div style={{ justifySelf: 'stretch', borderTop: '1px solid rgba(176,141,87,.35)', paddingTop: 9, display: 'grid', gap: 5 }}>
-            <div className="k" style={{ textAlign: 'center' }}>Mes gains · à présenter au stand</div>
-            {p.wins.slice(-3).map(w => (
-              <div key={w.claimCode} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13.5 }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
-                <b className="num" style={{ letterSpacing: '.14em' }}>{w.claimCode}</b>
-              </div>
-            ))}
-          </div>
-        )}
+        <MyWins wins={p.wins} />
         <div className="k" style={{ justifySelf: 'center', marginTop: 2 }}>B pour fermer</div>
       </div>
     )
@@ -443,6 +454,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: '14px 0 0' }}>À <em>demain</em> !</div>
         <div className="rule" />
         <div className="sub">Tu as joué toutes tes parties pour aujourd'hui.</div>
+        <MyWins wins={p.wins} />
       </div>
     )
   }
@@ -472,6 +484,7 @@ function ScreenContent(p: ScreenProps) {
         </div>
         <div className="rule" />
         <div className="k" style={{ animation: 'pulse 2.4s ease-in-out infinite' }}>On t'appelle bientôt</div>
+        <MyWins wins={p.wins} />
       </div>
     )
   }
@@ -483,6 +496,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="serif" style={{ fontSize: 42, lineHeight: 1.05, margin: '14px 0 0' }}>Temps <em>écoulé</em></div>
         <div className="rule" />
         <div className="sub">Appuie sur A pour rejouer</div>
+        <MyWins wins={p.wins} />
       </div>
     )
   }

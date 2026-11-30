@@ -26,6 +26,8 @@ interface Player {
   isMovingRight: boolean
   timeLeft: number
   holdLeft: number // seconds the claw stays at the bottom while closing
+  /** Moved or grabbed during this turn; an untouched turn never rolls into a new play. */
+  acted: boolean
   playId: Promise<string | null>
 }
 
@@ -158,6 +160,7 @@ export class Room {
       if (!p || p.phase !== 'idle') return
       p.isMovingLeft = msg?.dir === 'left'
       p.isMovingRight = msg?.dir === 'right'
+      if (p.isMovingLeft || p.isMovingRight) p.acted = true
     })
 
     socket.on('grab', () => {
@@ -165,6 +168,7 @@ export class Room {
       if (!p || p.phase !== 'idle') return
       p.isMovingLeft = false
       p.isMovingRight = false
+      p.acted = true
       p.phase = 'descending'
       this.emit('state', this.getState())
     })
@@ -289,6 +293,7 @@ export class Room {
       isMovingRight: false,
       timeLeft: TURN_DURATION,
       holdLeft: 0,
+      acted: false,
       playId: this.beginPlay(socket.id),
     })
     socket.emit('assigned', { slot, color: PLAYER_COLORS[slot] })
@@ -308,15 +313,16 @@ export class Room {
     }
   }
 
-  private kickPlayer(socketId: string) {
+  /** End a turn. An active player goes back in line; an idle one waits for "Rejouer" (requeue). */
+  private kickPlayer(socketId: string, requeue = true) {
     const p = this.players.get(socketId)
     if (!p) return
     this.releaseGrab(p)
     this.endTurn(p)
     this.players.delete(socketId)
     this.sock(socketId)?.emit('time_up')
-    if (this.canStartPlay(socketId)) this.queue.push(socketId)
-    else this.sendLimit(socketId)
+    if (!this.canStartPlay(socketId)) this.sendLimit(socketId)
+    else if (requeue) this.queue.push(socketId)
     this.broadcastQueuePositions()
     this.tryAssignQueue()
   }
@@ -364,6 +370,7 @@ export class Room {
     if (this.players.size === 0) return
 
     const toKick: string[] = []
+    const toIdle: string[] = []
     for (const player of this.players.values()) {
       if (player.phase === 'idle') {
         if (player.isMovingLeft) player.clawX = Math.max(3, player.clawX - CLAW_SPEED)
@@ -401,17 +408,21 @@ export class Room {
 
       player.timeLeft -= dt
       if (player.timeLeft <= 0 && player.phase === 'idle') {
-        if (this.queue.length > 0 || !this.canStartPlay(player.socketId)) toKick.push(player.socketId)
+        // A phone left untouched for a whole turn stops there: no phantom plays, no daily quota burnt.
+        if (!player.acted) toIdle.push(player.socketId)
+        else if (this.queue.length > 0 || !this.canStartPlay(player.socketId)) toKick.push(player.socketId)
         else {
           // Nobody waiting: the turn rolls over into a new play.
           this.endTurn(player)
           player.playId = this.beginPlay(player.socketId)
           player.timeLeft = TURN_DURATION
+          player.acted = false
         }
       }
     }
 
     for (const id of toKick) this.kickPlayer(id)
+    for (const id of toIdle) this.kickPlayer(id, false)
     this.emit('state', this.getState())
   }
 }
