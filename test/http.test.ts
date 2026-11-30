@@ -59,6 +59,8 @@ test('login, cookie flags, CRUD, validation and logout', async () => {
   const created = await fetch(base + '/api/admin/campaigns', json(input, cookie))
   assert.equal(created.status, 201)
   const c = await created.json()
+  assert.equal(c.gameType, 'claw', 'old clients default to the claw')
+  assert.equal(c.maxPlaysPerPlayer, null)
   assert.equal(c.state, 'live')
   assert.equal(c.winProbability, 0.3)
   assert.match(c.urls.play, /\/play\/salon-velo-lyon$/)
@@ -67,9 +69,25 @@ test('login, cookie flags, CRUD, validation and logout', async () => {
   const dup = await fetch(base + '/api/admin/campaigns', json(input, cookie))
   assert.equal(dup.status, 400)
   assert.ok((await dup.json()).fields.slug)
+  const badGame = await fetch(base + `/api/admin/campaigns/${c.id}`, { ...json({ ...input, gameType: null }, cookie), method: 'PUT' })
+  assert.equal(badGame.status, 400)
+  assert.ok((await badGame.json()).fields.gameType)
 
   const pub = await (await fetch(base + '/api/campaigns/salon-velo-lyon')).json()
+  assert.equal(pub.gameType, 'claw')
   assert.deepEqual(pub.prizes.map((p: { name: string }) => p.name), ['Gourde'])
+  assert.deepEqual(await (await fetch(base + '/api/game-type?campaign=salon-velo-lyon')).json(),
+    { slug: input.slug, gameType: 'claw' })
+  const oldDefault = process.env.DEFAULT_CAMPAIGN
+  process.env.DEFAULT_CAMPAIGN = input.slug
+  try {
+    assert.deepEqual(await (await fetch(base + '/api/game-type')).json(), { slug: input.slug, gameType: 'claw' })
+    assert.equal((await (await fetch(base + '/api/default-campaign')).json()).gameType, 'claw')
+  } finally {
+    if (oldDefault === undefined) delete process.env.DEFAULT_CAMPAIGN
+    else process.env.DEFAULT_CAMPAIGN = oldDefault
+  }
+  assert.equal((await fetch(base + '/api/game-type?campaign=missing')).status, 404)
 
   const reg = await (await fetch(base + '/api/campaigns/salon-velo-lyon/register', json({ firstName: 'Zoé', email: 'zoe@ex.com', acceptTerms: true, marketingOptIn: true }))).json()
   assert.equal(reg.ok, true)
@@ -77,12 +95,31 @@ test('login, cookie flags, CRUD, validation and logout', async () => {
   const copy = await (await fetch(base + `/api/admin/campaigns/${c.id}/duplicate`, { method: 'POST', headers: { cookie } })).json()
   assert.equal(copy.slug, 'salon-velo-lyon-copie')
   assert.equal(copy.status, 'draft')
+  assert.equal(copy.gameType, 'claw')
   assert.equal(copy.prizes.length, 1)
   assert.equal((await fetch(base + '/api/campaigns/salon-velo-lyon-copie')).status, 404, 'drafts are not public')
+  assert.deepEqual(await (await fetch(base + '/api/game-type?campaign=salon-velo-lyon-copie')).json(),
+    { slug: copy.slug, gameType: 'claw' }, 'screens can resolve draft games')
 
-  const put = await fetch(base + `/api/admin/campaigns/${c.id}`, { ...json({ ...input, prizes: [] }, cookie), method: 'PUT' })
+  const put = await fetch(base + `/api/admin/campaigns/${c.id}`, { ...json({ ...input, gameType: 'slice', maxPlaysPerPlayer: 2, prizes: [] }, cookie), method: 'PUT' })
   assert.equal(put.status, 200)
-  assert.equal((await put.json()).prizes.length, 0, 'prize without wins is deleted')
+  const edited = await put.json()
+  assert.equal(edited.prizes.length, 0, 'prize without wins is deleted')
+  assert.equal(edited.gameType, 'slice')
+  assert.equal(edited.maxPlaysPerPlayer, 2)
+  const unchanged = await fetch(base + `/api/admin/campaigns/${c.id}`, { ...json({ ...input, prizes: [] }, cookie), method: 'PUT' })
+  assert.equal(unchanged.status, 200)
+  assert.equal((await unchanged.json()).gameType, 'slice', 'omitted gameType on PUT preserves it')
+  const list = await (await fetch(base + '/api/admin/campaigns', { headers: { cookie } })).json()
+  const item = list.find((v: { id: string }) => v.id === c.id)
+  assert.equal(item.gameType, 'slice')
+  assert.equal(item.maxPlaysPerPlayer, 2)
+  assert.equal((await (await fetch(base + '/api/campaigns/salon-velo-lyon')).json()).gameType, 'slice')
+  assert.deepEqual(await (await fetch(base + '/api/game-type?campaign=salon-velo-lyon')).json(),
+    { slug: input.slug, gameType: 'slice' })
+  const sliceCopy = await (await fetch(base + `/api/admin/campaigns/${c.id}/duplicate`, { method: 'POST', headers: { cookie } })).json()
+  assert.equal(sliceCopy.gameType, 'slice', 'duplicate carries game type')
+  assert.equal(sliceCopy.maxPlaysPerPlayer, 2)
 
   const stats = await (await fetch(base + `/api/admin/campaigns/${c.id}/stats`, { headers: { cookie } })).json()
   assert.equal(stats.totals.players, 1)
@@ -99,6 +136,7 @@ test('login, cookie flags, CRUD, validation and logout', async () => {
 
   assert.equal((await fetch(base + `/api/admin/campaigns/${c.id}`, { method: 'DELETE', headers: { cookie } })).status, 204)
   assert.equal((await fetch(base + '/api/campaigns/salon-velo-lyon')).status, 404, 'archived campaigns are not public')
+  assert.equal((await fetch(base + '/api/game-type?campaign=salon-velo-lyon')).status, 404)
 
   const out = await fetch(base + '/api/admin/logout', { method: 'POST', headers: { cookie } })
   assert.equal(out.status, 204)

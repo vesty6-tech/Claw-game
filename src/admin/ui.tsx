@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import type { CampaignState } from './types'
+import type { CampaignState, GameType } from './types'
 
 // ---------- icons (1.5px strokes, 16px box)
 const P: Record<string, ReactNode> = {
@@ -24,6 +24,8 @@ const P: Record<string, ReactNode> = {
   gift: <><rect x="2.5" y="6" width="11" height="7.5" rx="1" /><path d="M1.5 4h13v2h-13zM8 4v9.5M8 4C6.5 1.5 4 2 4.5 3.5S8 4 8 4zM8 4c1.5-2.5 4-2 3.5-.5S8 4 8 4z" /></>,
   screen: <><rect x="1.5" y="2.5" width="13" height="8.5" rx="1" /><path d="M5.5 14h5M8 11v3" /></>,
   phone: <><rect x="4.5" y="1.5" width="7" height="13" rx="1.5" /><path d="M7 12.5h2" /></>,
+  claw: <><path d="M8 1.5v4M8 5.5 4.6 8.9a1.6 1.6 0 0 0 0 2.2l1.1 1.1M8 5.5l3.4 3.4a1.6 1.6 0 0 1 0 2.2l-1.1 1.1" /><circle cx="8" cy="12.6" r="1.3" /></>,
+  slice: <><path d="M3.6 12.9A4.6 4.6 0 0 1 9.9 5.1z" /><path d="M6.1 14.4a4.6 4.6 0 0 0 6.3-7.8z" /><path d="M1.8 14.2 14.2 1.8" /></>,
   qr: <><rect x="2" y="2" width="4.5" height="4.5" /><rect x="9.5" y="2" width="4.5" height="4.5" /><rect x="2" y="9.5" width="4.5" height="4.5" /><path d="M9.5 9.5h2v2M14 9.5v4.5h-4.5M11.5 14v-2" /></>,
 }
 export function Icon({ name, size = 16, label }: { name: keyof typeof P | string; size?: number; label?: string }) {
@@ -41,6 +43,14 @@ export const STATE_LABEL: Record<CampaignState, string> = {
 }
 export function StateBadge({ state }: { state: CampaignState }) {
   return <span className={`badge ${state}`}><i aria-hidden="true" />{STATE_LABEL[state]}</span>
+}
+
+// ---------- game type
+export const GAME_LABEL: Record<GameType, string> = { claw: 'Pince', slice: 'Éclats' }
+/** Older servers may not send gameType yet: anything unknown is the claw. */
+export const gameOf = (g: unknown): GameType => (g === 'slice' ? 'slice' : 'claw')
+export function GameBadge({ game }: { game: GameType }) {
+  return <span className={`badge game ${game}`} title={`Jeu : ${GAME_LABEL[game]}`}><Icon name={game} size={13} />{GAME_LABEL[game]}</span>
 }
 
 // ---------- toggle

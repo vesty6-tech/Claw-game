@@ -101,6 +101,14 @@ const MIGRATIONS: { version: number; name: string; sql: string; after?: (q: Quer
       for (const r of rows) await q.query('UPDATE players SET email_key = $2 WHERE id = $1', [r.id, emailKey(r.email)])
     },
   },
+  {
+    version: 3,
+    name: 'campaign game type: claw or slice (Éclats)',
+    sql: `
+      ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS game_type text NOT NULL DEFAULT 'claw'
+        CHECK (game_type IN ('claw', 'slice'))
+    `,
+  },
 ]
 
 export async function migrate(db: Db) {

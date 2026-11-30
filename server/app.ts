@@ -5,14 +5,14 @@ import fs from 'fs'
 import { Server } from 'socket.io'
 import { adminApi } from './adminApi'
 import { publicApi } from './publicApi'
-import { Rooms } from './rooms'
+import { Rooms, type RoomsOptions } from './rooms'
 
 /** HTTP + socket.io server, without listening (tests listen on port 0). */
-export function createApp(opts: { distDir: string; turnSeconds?: number }) {
+export function createApp(opts: { distDir: string } & RoomsOptions) {
   const app = express()
   const httpServer = createServer(app)
   const io = new Server(httpServer, { cors: { origin: '*' } })
-  const rooms = new Rooms(io, { turnSeconds: opts.turnSeconds })
+  const rooms = new Rooms(io, { turnSeconds: opts.turnSeconds, roundSeconds: opts.roundSeconds, slice: opts.slice })
 
   app.set('trust proxy', 1)
   app.disable('x-powered-by')

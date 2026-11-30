@@ -2,6 +2,9 @@
 
 export type CampaignStatus = 'draft' | 'active' | 'archived'
 export type CampaignState = 'draft' | 'upcoming' | 'live' | 'ended' | 'archived'
+/** Which game the campaign runs: the claw ("Pince") or the slice game ("Éclats"). */
+export type GameType = 'claw' | 'slice'
+export const GAME_TYPES: readonly GameType[] = ['claw', 'slice']
 
 export interface CampaignSummary {
   id: string
@@ -12,6 +15,10 @@ export interface CampaignSummary {
   endsAt: string
   status: CampaignStatus
   state: CampaignState
+  /** Absent from servers older than the slice game: treat as 'claw'. */
+  gameType?: GameType
+  /** Total plays per person over the campaign (null = unlimited); may be absent from the list. */
+  maxPlaysPerPlayer?: number | null
   players: number
   plays: number
   wins: number
@@ -44,7 +51,11 @@ export interface CampaignInput {
   endsAt: string
   status: CampaignStatus
   winProbability: number
+  gameType: GameType
+  /** Total plays per person over the whole campaign; null = unlimited. */
+  maxPlaysPerPlayer: number | null
   maxPlaysPerPlayerPerDay: number | null
+  /** Only used by the claw. */
   ballTheme: string
   prizes: PrizeInput[]
 }

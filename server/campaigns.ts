@@ -3,6 +3,9 @@ import { isTheme } from './themes'
 
 export type CampaignStatus = 'draft' | 'active' | 'archived'
 export type CampaignState = 'draft' | 'upcoming' | 'live' | 'ended' | 'archived'
+/** Which game the campaign runs: the claw ("pince") or Éclats (slice). */
+export type GameType = 'claw' | 'slice'
+export const isGameType = (v: unknown): v is GameType => v === 'claw' || v === 'slice'
 
 export interface CampaignRow {
   id: string
@@ -17,6 +20,7 @@ export interface CampaignRow {
   /** Plays per person over the whole campaign (null = no cap). */
   max_plays_per_player: number | null
   ball_theme: string
+  game_type: GameType
   created_at: Date
   updated_at: Date
 }
@@ -97,6 +101,7 @@ export async function publicCampaign(c: CampaignRow) {
     startsAt: iso(c.starts_at),
     endsAt: iso(c.ends_at),
     state: campaignState(c),
+    gameType: c.game_type,
     winProbability: roundProb(c.win_probability),
     prizes: prizes.map(p => ({ id: p.id, name: p.name, description: p.description })),
   }
@@ -111,6 +116,7 @@ export function campaignInfo(c: CampaignRow) {
     startsAt: iso(c.starts_at),
     endsAt: iso(c.ends_at),
     state: campaignState(c),
+    gameType: c.game_type,
   }
 }
 
@@ -146,6 +152,7 @@ export async function adminCampaign(c: CampaignRow, baseUrl: string, q: Queryabl
     maxPlaysPerPlayerPerDay: c.max_plays_per_player_per_day,
     maxPlaysPerPlayer: c.max_plays_per_player,
     ballTheme: c.ball_theme,
+    gameType: c.game_type,
     createdAt: iso(c.created_at),
     updatedAt: iso(c.updated_at),
     prizes: prizes.map(adminPrize),
@@ -174,6 +181,8 @@ export async function listCampaignsSummary() {
     endsAt: iso(c.ends_at),
     status: c.status,
     state: campaignState(c),
+    gameType: c.game_type,
+    maxPlaysPerPlayer: c.max_plays_per_player,
     players: c.players,
     plays: c.plays,
     wins: c.wins,
@@ -206,6 +215,8 @@ export interface CampaignInput {
   /** undefined = not sent: keep the current value on update, none on create. */
   maxPlaysPerPlayer?: number | null
   ballTheme: string
+  /** undefined = not sent: keep the current game on update, the claw on create. */
+  gameType?: GameType
   prizes: PrizeInput[]
 }
 
@@ -260,6 +271,9 @@ export function parseCampaignInput(body: unknown): CampaignInput {
   const ballTheme = b.ballTheme === undefined || b.ballTheme === '' ? 'studio' : b.ballTheme
   if (!isTheme(ballTheme)) f.ballTheme = 'Thème de balles inconnu.'
 
+  const gameType = b.gameType
+  if (gameType !== undefined && !isGameType(gameType)) f.gameType = 'Jeu inconnu : choisissez « Pince » ou « Éclats ».'
+
   const prizes: PrizeInput[] = []
   const rawPrizes = b.prizes === undefined ? [] : b.prizes
   if (!Array.isArray(rawPrizes)) f.prizes = 'La liste des lots est invalide.'
@@ -294,7 +308,8 @@ export function parseCampaignInput(body: unknown): CampaignInput {
   return {
     slug, name, clientName, startsAt, endsAt, status,
     winProbability, maxPlaysPerPlayerPerDay: maxPlays as number | null,
-    maxPlaysPerPlayer: maxTotal as number | null | undefined, ballTheme: ballTheme as string, prizes,
+    maxPlaysPerPlayer: maxTotal as number | null | undefined, ballTheme: ballTheme as string,
+    gameType: gameType as GameType | undefined, prizes,
   }
 }
 
@@ -312,10 +327,10 @@ export async function createCampaign(input: CampaignInput) {
     return await db().tx(async q => {
       await assertSlugFree(q, input.slug)
       const r = await q.query<CampaignRow>(
-        `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
+        `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player, game_type)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
         [input.slug, input.clientName, input.name, input.startsAt.toISOString(), input.endsAt.toISOString(), input.status,
-          input.winProbability, input.maxPlaysPerPlayerPerDay, input.ballTheme, input.maxPlaysPerPlayer ?? null])
+          input.winProbability, input.maxPlaysPerPlayerPerDay, input.ballTheme, input.maxPlaysPerPlayer ?? null, input.gameType ?? 'claw'])
       const c = r.rows[0]
       await replacePrizes(q, c.id, input.prizes)
       return c
@@ -335,11 +350,12 @@ export async function updateCampaign(id: string, input: CampaignInput) {
       const r = await q.query<CampaignRow>(
         `UPDATE campaigns SET slug = $2, client_name = $3, name = $4, starts_at = $5, ends_at = $6, status = $7,
            win_probability = $8, max_plays_per_player_per_day = $9, ball_theme = $10,
-           max_plays_per_player = CASE WHEN $11::boolean THEN $12::int ELSE max_plays_per_player END, updated_at = now()
+           max_plays_per_player = CASE WHEN $11::boolean THEN $12::int ELSE max_plays_per_player END,
+           game_type = coalesce($13::text, game_type), updated_at = now()
          WHERE id = $1 RETURNING *`,
         [id, input.slug, input.clientName, input.name, input.startsAt.toISOString(), input.endsAt.toISOString(), input.status,
           input.winProbability, input.maxPlaysPerPlayerPerDay, input.ballTheme,
-          input.maxPlaysPerPlayer !== undefined, input.maxPlaysPerPlayer ?? null])
+          input.maxPlaysPerPlayer !== undefined, input.maxPlaysPerPlayer ?? null, input.gameType ?? null])
       await replacePrizes(q, id, input.prizes)
       return r.rows[0]
     })
@@ -404,10 +420,10 @@ export async function duplicateCampaign(id: string) {
     let slug = base
     for (let n = 2; (await q.query('SELECT 1 FROM campaigns WHERE slug = $1', [slug])).rows.length; n++) slug = `${base}-${n}`
     const c = (await q.query<CampaignRow>(
-      `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player)
-       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9) RETURNING *`,
+      `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player, game_type)
+       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10) RETURNING *`,
       [slug, src.client_name, `${src.name} (copie)`.slice(0, 120), src.starts_at, src.ends_at, src.win_probability,
-        src.max_plays_per_player_per_day, src.ball_theme, src.max_plays_per_player])).rows[0]
+        src.max_plays_per_player_per_day, src.ball_theme, src.max_plays_per_player, src.game_type])).rows[0]
     await q.query(`INSERT INTO prizes (campaign_id, name, description, stock_total, weight, daily_cap, sort_order, active)
       SELECT $1, name, description, stock_total, weight, daily_cap, sort_order, active FROM prizes
       WHERE campaign_id = $2`, [c.id, src.id])

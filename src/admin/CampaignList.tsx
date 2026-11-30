@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 import type { CampaignState, CampaignSummary } from './types'
 import { linkProps, paths } from './router'
-import { Icon, Loading, StateBadge } from './ui'
-import { fmtInt, fmtRange } from './format'
+import { GameBadge, Icon, Loading, StateBadge, gameOf } from './ui'
+import { fmtInt, fmtRange, fmtTotalCap } from './format'
 
 type Filter = 'all' | CampaignState
 const FILTERS: { key: Filter; label: string }[] = [
@@ -111,7 +111,13 @@ function CampaignCard({ c }: { c: CampaignSummary }) {
         </div>
         <StateBadge state={c.state} />
       </div>
-      <div className="dates"><Icon name="cal" size={14} />{fmtRange(c.startsAt, c.endsAt)}</div>
+      <div className="camp-meta">
+        <div className="dates"><Icon name="cal" size={14} />{fmtRange(c.startsAt, c.endsAt)}</div>
+        <div className="game-info">
+          {c.maxPlaysPerPlayer ? <span>{fmtTotalCap(c.maxPlaysPerPlayer)}</span> : null}
+          <GameBadge game={gameOf(c.gameType)} />
+        </div>
+      </div>
       <div className="camp-stats">
         <div><b>{fmtInt(c.players)}</b><span>Inscrits</span></div>
         <div><b>{fmtInt(c.plays)}</b><span>Parties</span></div>

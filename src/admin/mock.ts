@@ -3,6 +3,7 @@
 // reaches a production bundle. Enable with `/admin?mock=1` (password: anything but "faux").
 
 import { ApiError, emitUnauthorized, type AdminApi } from './api'
+import { GAME_TYPES } from './types'
 import type {
   Campaign, CampaignInput, CampaignState, CampaignStatus, CampaignSummary, PlayerRow, Prize, Stats, Win,
 } from './types'
@@ -127,7 +128,7 @@ function populate(c: CampaignRow, count: number) {
 function seedData() {
   const bike = addCampaign({
     slug: 'digital-bike', name: 'Digital Bike — lancement', clientName: 'Digital Bike',
-    startsAt: at(-18, 10), endsAt: at(16, 20), status: 'active', winProbability: 0.3, maxPlaysPerPlayerPerDay: 3, ballTheme: 'studio',
+    startsAt: at(-18, 10), endsAt: at(16, 20), status: 'active', winProbability: 0.3, gameType: 'claw', maxPlaysPerPlayer: 6, maxPlaysPerPlayerPerDay: 3, ballTheme: 'studio',
   }, [
     { name: 'Casque connecté Lumos', description: 'Casque vélo avec éclairage LED intégré', stockTotal: 6, weight: 1, dailyCap: 1 },
     { name: 'Bon d’achat 50 €', description: 'Valable en boutique Digital Bike', stockTotal: 25, weight: 3, dailyCap: 3 },
@@ -136,7 +137,7 @@ function seedData() {
   ], -24)
   const lyon = addCampaign({
     slug: 'salon-velo-lyon', name: 'Salon du Vélo de Lyon 2026', clientName: 'Rhône Cycles Expo',
-    startsAt: at(-62, 9), endsAt: at(-60, 19), status: 'active', winProbability: 0.4, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
+    startsAt: at(-62, 9), endsAt: at(-60, 19), status: 'active', winProbability: 0.4, gameType: 'claw', maxPlaysPerPlayer: null, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
   }, [
     { name: 'Révision complète offerte', description: 'Dans l’un des 4 ateliers partenaires', stockTotal: 10, weight: 1, dailyCap: 4 },
     { name: 'Kit d’éclairage USB', description: 'Avant + arrière, rechargeable', stockTotal: 40, weight: 4, dailyCap: null },
@@ -144,20 +145,20 @@ function seedData() {
   ], -75)
   addCampaign({
     slug: 'marche-de-noel-fauvel', name: 'Marché de Noël', clientName: 'Maison Fauvel',
-    startsAt: at(12, 14), endsAt: at(24, 20), status: 'active', winProbability: 0.25, maxPlaysPerPlayerPerDay: 2, ballTheme: 'studio',
+    startsAt: at(12, 14), endsAt: at(24, 20), status: 'active', winProbability: 0.25, gameType: 'slice', maxPlaysPerPlayer: 3, maxPlaysPerPlayerPerDay: 2, ballTheme: 'studio',
   }, [
     { name: 'Coffret chocolats grands crus', description: '24 bouchées, assortiment de Noël', stockTotal: 30, weight: 2, dailyCap: 3 },
     { name: 'Boule de Noël en verre soufflé', description: 'Pièce unique de l’atelier', stockTotal: 60, weight: 5, dailyCap: null },
   ], -6)
   addCampaign({
     slug: 'soiree-printemps-lumen', name: 'Soirée de printemps', clientName: 'Atelier Lumen',
-    startsAt: at(110, 18), endsAt: at(110, 23, 30), status: 'draft', winProbability: 0.35, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
+    startsAt: at(110, 18), endsAt: at(110, 23, 30), status: 'draft', winProbability: 0.35, gameType: 'slice', maxPlaysPerPlayer: null, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
   }, [
     { name: 'Lampe Lumen Mini', description: '', stockTotal: 5, weight: 1, dailyCap: null },
   ], -2)
   const test = addCampaign({
     slug: 'test-interne', name: 'Test interne', clientName: 'Claw Game',
-    startsAt: at(-95, 10), endsAt: at(-94, 18), status: 'archived', winProbability: 0.5, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
+    startsAt: at(-95, 10), endsAt: at(-94, 18), status: 'archived', winProbability: 0.5, gameType: 'claw', maxPlaysPerPlayer: null, maxPlaysPerPlayerPerDay: null, ballTheme: 'studio',
   }, [{ name: 'Lot test', description: '', stockTotal: 10, weight: 1, dailyCap: null }], -96)
   populate(bike, 236)
   populate(lyon, 171)
@@ -191,7 +192,7 @@ function summary(c: CampaignRow): CampaignSummary {
   const prizesRemaining = prizes.reduce((a, p) => a + Math.max(0, p.stockTotal - wonCount(p.id)), 0)
   return {
     id: c.id, slug: c.slug, name: c.name, clientName: c.clientName, startsAt: c.startsAt, endsAt: c.endsAt,
-    status: c.status, state: stateOf(c),
+    status: c.status, state: stateOf(c), gameType: c.gameType, maxPlaysPerPlayer: c.maxPlaysPerPlayer,
     players: db.players.filter(p => p.campaignId === c.id).length,
     plays: db.plays.filter(p => p.campaignId === c.id).length,
     wins: db.wins.filter(w => w.campaignId === c.id).length,
@@ -217,6 +218,9 @@ function validate(input: CampaignInput, selfId?: string) {
   if (isNaN(e)) fields.endsAt = 'Date de fin invalide.'
   else if (!isNaN(s) && e <= s) fields.endsAt = 'La fin doit être après le début.'
   if (!(input.winProbability >= 0 && input.winProbability <= 1)) fields.winProbability = 'Entre 0 et 100 %.'
+  if (input.gameType !== undefined && !GAME_TYPES.includes(input.gameType)) fields.gameType = 'Jeu inconnu : choisissez « Pince » ou « Éclats ».'
+  if (input.maxPlaysPerPlayer != null && !(Number.isInteger(input.maxPlaysPerPlayer) && input.maxPlaysPerPlayer >= 1))
+    fields.maxPlaysPerPlayer = 'Le nombre total de parties par personne doit être un entier positif, ou vide pour illimité.'
   if (input.maxPlaysPerPlayerPerDay !== null && !(input.maxPlaysPerPlayerPerDay >= 1)) fields.maxPlaysPerPlayerPerDay = 'Au moins 1 partie, ou laissez vide.'
   input.prizes.forEach((p, i) => {
     if (!p.name?.trim()) fields[`prizes.${i}.name`] = 'Nom du cadeau obligatoire.'
@@ -294,7 +298,7 @@ export function createMockApi(): AdminApi {
     createCampaign: input => delay(() => {
       guard(); validate(input)
       const { prizes, ...rest } = input
-      const row: CampaignRow = { ...rest, id: uuid(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
+      const row: CampaignRow = { ...rest, gameType: rest.gameType ?? 'claw', maxPlaysPerPlayer: rest.maxPlaysPerPlayer ?? null, id: uuid(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
       db.campaigns.push(row)
       writePrizes(row.id, prizes)
       return toCampaign(row)
@@ -304,6 +308,9 @@ export function createMockApi(): AdminApi {
       const row = find(id)
       validate(input, id)
       const { prizes, ...rest } = input
+      // omitted on PUT = unchanged (same contract as the server)
+      if (rest.gameType === undefined) delete (rest as Partial<typeof rest>).gameType
+      if (rest.maxPlaysPerPlayer === undefined) delete (rest as Partial<typeof rest>).maxPlaysPerPlayer
       Object.assign(row, rest, { updatedAt: new Date().toISOString() })
       writePrizes(id, prizes)
       return toCampaign(row)

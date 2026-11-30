@@ -99,3 +99,7 @@ export function slugify(s: string) {
 }
 
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** "3 parties / personne au total" — the campaign-wide play cap, or '' when unlimited. */
+export const fmtTotalCap = (n: number | null | undefined) =>
+  n ? `${fmtInt(n)} partie${n > 1 ? 's' : ''} / personne au total` : ''

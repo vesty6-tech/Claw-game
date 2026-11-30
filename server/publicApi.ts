@@ -51,6 +51,16 @@ export function publicApi() {
     res.json(await publicCampaign(c))
   }))
 
+  // Which game a screen must load. Drafts included (a screen is set up before the campaign is
+  // public); empty `campaign` = the default campaign of the legacy /game URL.
+  r.get('/game-type', ah(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store')
+    const slug = typeof req.query.campaign === 'string' ? req.query.campaign.trim() : ''
+    const c = slug ? await getCampaignBySlug(slug) : await resolveDefaultCampaign()
+    if (!c || c.status === 'archived') return res.status(404).json({ error: 'Jeu introuvable.' })
+    res.json({ slug: c.slug, gameType: c.game_type })
+  }))
+
   r.post('/campaigns/:slug/register', ah(async (req, res) => {
     if (!allowSignup(req.ip ?? '')) return res.status(429).json({ ok: false, error: 'Trop de tentatives, réessaie dans quelques minutes.' })
     const out = await register(req.params.slug, req.body, deviceContext(req, res))

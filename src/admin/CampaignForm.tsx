@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api, ApiError } from './api'
-import { BALL_THEMES, type Campaign, type CampaignInput, type CampaignStatus } from './types'
+import { BALL_THEMES, GAME_TYPES, type Campaign, type CampaignInput, type CampaignStatus, type GameType } from './types'
 import { linkProps, navigate, paths } from './router'
-import { Confirm, Field, Icon, Loading, StateBadge, Toggle, useToast } from './ui'
+import { Confirm, Field, GAME_LABEL, Icon, Loading, StateBadge, Toggle, gameOf, useToast } from './ui'
 import { SLUG_RE, fmtInt, fmtPct, fromParisInput, slugify, toParisInput } from './format'
 
 interface PrizeDraft {
@@ -25,7 +25,9 @@ interface Draft {
   endsAt: string
   status: CampaignStatus
   winPct: number
-  maxPlays: string
+  gameType: GameType
+  maxTotal: string // total plays per person over the campaign ('' = unlimited)
+  maxPlays: string // per day
   ballTheme: string
   prizes: PrizeDraft[]
 }
@@ -43,14 +45,15 @@ function nextHour(offsetDays: number, hour: number) {
 function blankDraft(): Draft {
   return {
     clientName: '', name: '', slug: '', startsAt: nextHour(7, 10), endsAt: nextHour(9, 19), status: 'draft',
-    winPct: 30, maxPlays: '', ballTheme: 'studio', prizes: [emptyPrize()],
+    winPct: 30, gameType: 'claw', maxTotal: '', maxPlays: '', ballTheme: 'studio', prizes: [emptyPrize()],
   }
 }
 
 function fromCampaign(c: Campaign): Draft {
   return {
     clientName: c.clientName, name: c.name, slug: c.slug, startsAt: toParisInput(c.startsAt), endsAt: toParisInput(c.endsAt),
-    status: c.status, winPct: Math.round(c.winProbability * 100), maxPlays: c.maxPlaysPerPlayerPerDay == null ? '' : String(c.maxPlaysPerPlayerPerDay),
+    status: c.status, winPct: Math.round(c.winProbability * 100), gameType: gameOf(c.gameType),
+    maxTotal: c.maxPlaysPerPlayer == null ? '' : String(c.maxPlaysPerPlayer), maxPlays: c.maxPlaysPerPlayerPerDay == null ? '' : String(c.maxPlaysPerPlayerPerDay),
     ballTheme: c.ballTheme || 'studio',
     prizes: c.prizes.map(p => ({
       key: newKey(), id: p.id, name: p.name, description: p.description ?? '', stockTotal: String(p.stockTotal), weight: String(p.weight),
@@ -70,6 +73,8 @@ function toInput(d: Draft): CampaignInput {
     slug: d.slug.trim(), name: d.name.trim(), clientName: d.clientName.trim(),
     startsAt: fromParisInput(d.startsAt), endsAt: fromParisInput(d.endsAt), status: d.status,
     winProbability: d.winPct / 100,
+    gameType: d.gameType,
+    maxPlaysPerPlayer: d.maxTotal.trim() === '' ? null : toInt(d.maxTotal),
     maxPlaysPerPlayerPerDay: d.maxPlays.trim() === '' ? null : toInt(d.maxPlays),
     ballTheme: d.ballTheme,
     prizes: d.prizes.map(p => ({
@@ -91,6 +96,11 @@ function validate(d: Draft): Record<string, string> {
   if (!s) f.startsAt = 'Date de début requise.'
   if (!e) f.endsAt = 'Date de fin requise.'
   else if (s && e <= s) f.endsAt = 'La fin doit être après le début.'
+  if (!GAME_TYPES.includes(d.gameType)) f.gameType = 'Choisissez le jeu.'
+  if (d.maxTotal.trim() !== '') {
+    const n = toInt(d.maxTotal)
+    if (!isInt(n) || n < 1) f.maxPlaysPerPlayer = 'Nombre entier ≥ 1, ou laissez vide pour illimité.'
+  }
   if (d.maxPlays.trim() !== '') {
     const n = toInt(d.maxPlays)
     if (!isInt(n) || n < 1) f.maxPlaysPerPlayerPerDay = 'Nombre entier ≥ 1, ou laissez vide pour illimité.'
@@ -111,7 +121,12 @@ function validate(d: Draft): Record<string, string> {
 }
 
 /** Field keys the form shows next to their control; anything else goes in the top alert. */
-const INLINE = /^(clientName|name|slug|startsAt|endsAt|status|winProbability|maxPlaysPerPlayerPerDay|ballTheme|prizes|prizes\.\d+\.(name|stockTotal|weight|dailyCap))$/
+const INLINE = /^(clientName|name|slug|startsAt|endsAt|status|winProbability|gameType|maxPlaysPerPlayer|maxPlaysPerPlayerPerDay|ballTheme|prizes|prizes\.\d+\.(name|stockTotal|weight|dailyCap))$/
+
+const GAME_INFO: Record<GameType, string> = {
+  claw: 'La pince attrape des balles dans la vitrine ; chaque balle remontée tente un lot.',
+  slice: 'On tranche au geste des sphères lancées en l’air ; chaque joyau tranché tente un lot.',
+}
 
 const THEME_LABEL: Record<string, string> = {
   studio: 'Studio — perle, or, chrome', neon: 'Néon — couleurs vives', pastel: 'Pastel — tons doux', silver: 'Argent — métal',
@@ -121,9 +136,9 @@ const THEME_LABEL: Record<string, string> = {
 const normFields = (fields: Record<string, string>) =>
   Object.fromEntries(Object.entries(fields).map(([k, v]) => [k.replace(/\[(\d+)\]/g, '.$1'), v]))
 
-function probHelp(pct: number) {
+function probHelp(pct: number, game: GameType) {
   if (pct <= 0) return 'Aucune prise ne donnera de cadeau.'
-  if (pct >= 100) return 'Chaque balle remontée donne un cadeau (tant qu’il reste du stock).'
+  if (pct >= 100) return `Chaque ${game === 'slice' ? 'joyau tranché' : 'balle remontée'} donne un cadeau (tant qu’il reste du stock).`
   const in10 = pct / 10
   const txt = Number.isInteger(in10) ? String(in10) : in10.toLocaleString('fr-FR', { maximumFractionDigits: 1 })
   if (pct < 10) {
@@ -178,7 +193,7 @@ export default function CampaignForm({ id }: { id?: string }) {
       if (k === 'name' && !slugTouched) next.slug = slugify(v as string)
       return next
     })
-    const fk = k === 'maxPlays' ? 'maxPlaysPerPlayerPerDay' : k === 'winPct' ? 'winProbability' : k
+    const fk = k === 'maxPlays' ? 'maxPlaysPerPlayerPerDay' : k === 'maxTotal' ? 'maxPlaysPerPlayer' : k === 'winPct' ? 'winProbability' : k
     if (errors[fk as string] || (k === 'name' && errors.slug && !slugTouched)) setErrors(e => { const n = { ...e }; delete n[fk as string]; if (k === 'name') delete n.slug; return n })
   }
   const setPrize = (i: number, patch: Partial<PrizeDraft>) => {
@@ -306,6 +321,32 @@ export default function CampaignForm({ id }: { id?: string }) {
           </section>
 
           <section className="card">
+            <div className="card-h"><h2>Jeu</h2><span className="card-sub">Ce que voient l’écran et les téléphones</span></div>
+            <div className="card-b">
+              <div className="game-pick" role="radiogroup" aria-label="Jeu" aria-describedby={errors.gameType ? 'game-err' : undefined}
+                aria-invalid={errors.gameType ? true : undefined}>
+                {GAME_TYPES.map(g => (
+                  <label key={g} className={`game-opt ${g}`}>
+                    <input type="radio" name="gameType" value={g} checked={draft.gameType === g} onChange={() => set('gameType', g)} />
+                    <span className="g-art" aria-hidden="true"><GameArt game={g} /></span>
+                    <span className="g-txt">
+                      <b>{GAME_LABEL[g]}</b>
+                      <span>{GAME_INFO[g]}</span>
+                    </span>
+                    <span className="g-tick" aria-hidden="true"><Icon name="check" size={12} /></span>
+                  </label>
+                ))}
+              </div>
+              {errors.gameType && <span id="game-err" className="ferr" role="alert" style={{ display: 'block', marginTop: 8 }}>{errors.gameType}</span>}
+              {editing && campaign && gameOf(campaign.gameType) !== draft.gameType && (
+                <div className="alert warn" style={{ marginTop: 10 }}>
+                  Changer de jeu ferme la partie en cours : l’écran et les téléphones connectés se rechargeront.
+                </div>
+              )}
+            </div>
+          </section>
+
+          <section className="card">
             <div className="card-h"><h2>Période & publication</h2><span className="card-sub">Heure de Paris</span></div>
             <div className="card-b stack">
               <div className="row2">
@@ -344,16 +385,23 @@ export default function CampaignForm({ id }: { id?: string }) {
                 <input id="winp" className="range" type="range" min={0} max={100} step={1} value={draft.winPct}
                   style={{ ['--p' as string]: `${draft.winPct}%` }} aria-describedby="winp-h" aria-valuetext={`${draft.winPct} %`}
                   onChange={e => set('winPct', Number(e.target.value))} />
-                <div id="winp-h" className="prob-help">{probHelp(draft.winPct)}</div>
+                <div id="winp-h" className="prob-help">{probHelp(draft.winPct, draft.gameType)}</div>
                 {errors.winProbability && <span className="ferr" role="alert">{errors.winProbability}</span>}
               </div>
-              <Field label="Thème des balles" error={errors.ballTheme}>
-                {p => (
-                  <select {...p} className="sel" value={draft.ballTheme} onChange={e => set('ballTheme', e.target.value)}>
-                    {BALL_THEMES.map(t => <option key={t} value={t}>{THEME_LABEL[t]}</option>)}
-                    {!(BALL_THEMES as readonly string[]).includes(draft.ballTheme) && <option value={draft.ballTheme}>{draft.ballTheme}</option>}
-                  </select>
-                )}
+              {draft.gameType === 'claw' && (
+                <Field label="Thème des balles" error={errors.ballTheme}>
+                  {p => (
+                    <select {...p} className="sel" value={draft.ballTheme} onChange={e => set('ballTheme', e.target.value)}>
+                      {BALL_THEMES.map(t => <option key={t} value={t}>{THEME_LABEL[t]}</option>)}
+                      {!(BALL_THEMES as readonly string[]).includes(draft.ballTheme) && <option value={draft.ballTheme}>{draft.ballTheme}</option>}
+                    </select>
+                  )}
+                </Field>
+              )}
+              <Field label="Parties au total par personne" error={errors.maxPlaysPerPlayer}
+                hint={<>Laissez vide pour illimité.<br />Un seul lot par personne et par campagne.</>}>
+                {p => <input {...p} className="inp num" inputMode="numeric" value={draft.maxTotal} placeholder="Illimité"
+                  onChange={e => set('maxTotal', e.target.value.replace(/[^\d]/g, ''))} />}
               </Field>
               <Field label="Parties max. par joueur et par jour" error={errors.maxPlaysPerPlayerPerDay} hint="Laissez vide pour illimité.">
                 {p => <input {...p} className="inp num" inputMode="numeric" value={draft.maxPlays} placeholder="Illimité"
@@ -367,7 +415,8 @@ export default function CampaignForm({ id }: { id?: string }) {
               <Recap label="Cadeaux actifs" value={`${draft.prizes.filter(p => p.active).length} / ${draft.prizes.length}`} />
               <Recap label="Stock total" value={fmtInt(totalStock)} />
               {editing && <Recap label="Déjà gagnés" value={fmtInt(totalWon)} />}
-              <Recap label="Gain par balle remontée" value={`${draft.winPct} %`} />
+              <Recap label="Jeu" value={GAME_LABEL[draft.gameType]} />
+              <Recap label={draft.gameType === 'slice' ? 'Gain par joyau tranché' : 'Gain par balle remontée'} value={`${draft.winPct} %`} />
             </div>
           </section>
         </div>
@@ -458,6 +507,37 @@ export default function CampaignForm({ id }: { id?: string }) {
           onConfirm={archive} onCancel={() => setConfirm(null)} />
       )}
     </form>
+  )
+}
+
+/** Small Luxe clair vignettes: a claw over a pearl, a sphere split by a gold stroke. */
+function GameArt({ game }: { game: GameType }) {
+  if (game === 'claw') return (
+    <svg viewBox="0 0 56 56" width="56" height="56">
+      <defs>
+        <radialGradient id="ga-pearl" cx="38%" cy="34%" r="70%"><stop offset="0" stopColor="#FFFFFF" /><stop offset=".55" stopColor="#F1EADF" /><stop offset="1" stopColor="#CFC3AE" /></radialGradient>
+      </defs>
+      <path d="M28 4v14" stroke="#8A6A3A" strokeWidth="1.6" strokeLinecap="round" />
+      <rect x="23.5" y="17" width="9" height="5" rx="1.5" fill="#B08D57" />
+      <path d="M25 22 17 31c-1.6 1.8-1.4 4 .4 5.6l2.4 2" stroke="#8A6A3A" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M31 22l8 9c1.6 1.8 1.4 4-.4 5.6l-2.4 2" stroke="#8A6A3A" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="28" cy="40" r="8" fill="url(#ga-pearl)" stroke="rgba(28,26,23,.12)" />
+      <path d="M12 51h32" stroke="rgba(176,141,87,.45)" strokeWidth="1" strokeLinecap="round" />
+    </svg>
+  )
+  return (
+    <svg viewBox="0 0 56 56" width="56" height="56">
+      <defs>
+        <radialGradient id="ga-gold" cx="36%" cy="32%" r="72%"><stop offset="0" stopColor="#F3E2B8" /><stop offset=".5" stopColor="#C9A465" /><stop offset="1" stopColor="#8A6A3A" /></radialGradient>
+      </defs>
+      <g transform="rotate(-42 28 30)">
+        <path d="M19 28a10 10 0 0 1 20 0z" fill="url(#ga-gold)" transform="translate(0 -2.2)" />
+        <path d="M19 30a10 10 0 0 0 20 0z" fill="url(#ga-gold)" transform="translate(0 2.2)" />
+      </g>
+      <path d="M9 47 47 13" stroke="#B08D57" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M9 47 47 13" stroke="#FFFFFF" strokeWidth=".5" strokeLinecap="round" opacity=".8" />
+      <circle cx="14" cy="16" r="1.2" fill="#D9C08C" /><circle cx="44" cy="42" r="1" fill="#D9C08C" /><circle cx="41" cy="8" r=".8" fill="#D9C08C" />
+    </svg>
   )
 }
 

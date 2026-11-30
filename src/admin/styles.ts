@@ -81,6 +81,9 @@ export const CSS = `
 .badge.archived i { display: none; }
 .badge.yes { color: var(--ok); background: var(--ok-bg); }
 .badge.no { color: var(--muted-ink); background: rgba(28,26,23,.05); }
+.badge.game { gap: 5px; padding: 0 9px 0 7px; color: var(--gold-ink); background: var(--porcelain); border: 1px solid rgba(176,141,87,.38); }
+.badge.game svg { flex: none; }
+.badge.game.slice { background: linear-gradient(180deg, #FFFDF8, rgba(217,192,140,.18)); }
 @keyframes adm-pulse { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
 
 /* ---------- forms */
@@ -202,6 +205,8 @@ export const CSS = `
 .camp .client { font: 600 11px/1.2 var(--font-ui); letter-spacing: .16em; text-transform: uppercase; color: var(--gold-ink); }
 .camp h3 { margin: 4px 0 0; font: 600 16.5px/1.25 var(--font-ui); letter-spacing: -.005em; }
 .camp .dates { font-size: 12.5px; color: var(--muted-ink); display: flex; align-items: center; gap: 6px; }
+.camp-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.camp-meta .game-info { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted-ink); }
 .camp-stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .camp-stats div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .camp-stats b { font: 600 17px/1 var(--font-ui); font-variant-numeric: tabular-nums; }
@@ -272,6 +277,25 @@ export const CSS = `
 .prob-help { font-size: 13px; color: #3A352E; padding: 9px 12px; border-radius: 4px; background: rgba(176,141,87,.10); }
 .slug-prev { font: 12px/1.4 ui-monospace, 'SF Mono', Menlo, monospace; color: var(--muted-ink); word-break: break-all; }
 .slug-prev b { color: var(--ink); font-weight: 600; }
+/* game picker: two porcelain cards acting as radios */
+.game-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.game-opt { position: relative; display: flex; align-items: center; gap: 12px; padding: 12px 34px 12px 12px; cursor: pointer;
+  border-radius: var(--radius); border: 1px solid var(--line-strong); background: var(--field);
+  transition: border-color .15s ease-out, box-shadow .15s ease-out, background .15s ease-out; }
+.game-opt:hover { border-color: rgba(176,141,87,.55); }
+.game-opt input { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
+.game-opt .g-art { flex: none; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, #FFFFFF, var(--ivory) 70%); box-shadow: inset 0 0 0 1px rgba(176,141,87,.28); }
+.game-opt .g-txt { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.game-opt .g-txt b { font: 500 21px/1.05 var(--font-display); letter-spacing: .01em; color: var(--ink); }
+.game-opt .g-txt span { font-size: 12.5px; line-height: 1.35; color: var(--muted-ink); }
+.game-opt .g-tick { position: absolute; top: 10px; right: 10px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid var(--line-strong); color: transparent; background: var(--porcelain); transition: all .15s ease-out; }
+.game-opt:has(input:checked) { border-color: var(--gold); background: linear-gradient(180deg, #FFFDF8, rgba(217,192,140,.12));
+  box-shadow: 0 0 0 1px var(--gold), 0 10px 24px -18px rgba(60,45,25,.5); }
+.game-opt:has(input:checked) .g-tick { border-color: var(--gold-deep); background: var(--gold-sheen); color: #FFFDF8; }
+.game-opt:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
+.game-pick[aria-invalid=true] .game-opt { border-color: var(--err); }
 
 .prizes { display: flex; flex-direction: column; }
 .prize { display: grid; grid-template-columns: 28px minmax(0, 2.2fr) 90px 96px 90px 58px 34px; gap: 10px; align-items: start;
@@ -349,6 +373,7 @@ html:has(.adm .sticky-actions) { scroll-padding-bottom: 90px; }
   .kpi-v { font-size: 24px; }
   .links { grid-template-columns: 1fr; }
   .row2 { grid-template-columns: 1fr; }
+  .game-pick { grid-template-columns: 1fr; }
   .camp-grid { grid-template-columns: 1fr; }
   .toolbar .search { max-width: none; }
   .adm-brand span { display: none; }

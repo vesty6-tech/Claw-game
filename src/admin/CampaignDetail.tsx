@@ -3,9 +3,9 @@ import QRCode from 'qrcode'
 import { api } from './api'
 import type { Campaign, Stats, StatsRange } from './types'
 import { linkProps, navigate, paths, type Tab } from './router'
-import { Confirm, Icon, Loading, StateBadge, copyText, downloadBlob, useToast } from './ui'
+import { Confirm, GameBadge, Icon, Loading, StateBadge, copyText, downloadBlob, gameOf, useToast } from './ui'
 import { DailyChart, HourChart } from './charts'
-import { addDays, fmtDateLong, fmtInt, fmtPct, fmtRange, fmtTime, parisDay, todayParis } from './format'
+import { addDays, fmtDateLong, fmtInt, fmtPct, fmtRange, fmtTime, fmtTotalCap, parisDay, todayParis } from './format'
 import PlayersTab from './PlayersTab'
 import ClaimsTab from './ClaimsTab'
 
@@ -52,10 +52,13 @@ export default function CampaignDetail({ id, tab }: { id: string; tab: Tab }) {
           <h1>{c.name}</h1>
           <div className="meta">
             <StateBadge state={c.state} />
+            <GameBadge game={gameOf(c.gameType)} />
             <span>{c.clientName}</span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="cal" size={14} />{fmtRange(c.startsAt, c.endsAt)}</span>
             <span>Gain : {Math.round(c.winProbability * 100)} %</span>
-            <span>{c.maxPlaysPerPlayerPerDay ? `${c.maxPlaysPerPlayerPerDay} parties / joueur / jour` : 'Parties illimitées'}</span>
+            {c.maxPlaysPerPlayer ? <span>{fmtTotalCap(c.maxPlaysPerPlayer)}</span> : null}
+            {c.maxPlaysPerPlayerPerDay ? <span>{c.maxPlaysPerPlayerPerDay} parties / joueur / jour</span>
+              : !c.maxPlaysPerPlayer ? <span>Parties illimitées</span> : null}
           </div>
         </div>
         <div className="actions">
@@ -162,6 +165,7 @@ function Dashboard({ c }: { c: Campaign }) {
   }
 
   const t = stats?.totals
+  const grabWord = gameOf(c.gameType) === 'slice' ? 'joyaux tranchés' : 'balles remontées'
   return (
     <>
       <div className="range-bar">
@@ -197,7 +201,7 @@ function Dashboard({ c }: { c: Campaign }) {
             <Kpi label="Opt-in offres" value={fmtPct(t.optInRate)} sub={`${fmtInt(t.optIns)} contact${t.optIns > 1 ? "s" : ""} marketing`} />
             <Kpi label="Parties" value={fmtInt(t.plays)} sub={t.uniquePlayers ? `${(t.plays / t.uniquePlayers).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} par joueur` : undefined} />
             <Kpi label="Joueurs uniques" value={fmtInt(t.uniquePlayers)} sub={t.players ? `${fmtPct(t.uniquePlayers / t.players)} des inscrits` : undefined} />
-            <Kpi label="Prises" value={fmtInt(t.grabs)} sub={t.plays ? `balles remontées · ${(t.grabs / t.plays).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} par partie` : 'balles remontées'} />
+            <Kpi label="Prises" value={fmtInt(t.grabs)} sub={t.plays ? `${grabWord} · ${(t.grabs / t.plays).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} par partie` : grabWord} />
             <Kpi label="Gains" value={fmtInt(t.wins)} />
             <Kpi label="Taux de gain" value={fmtPct(t.winRate, 1)} sub="gains / prises" />
             <Kpi label="Cadeaux remis" value={fmtInt(t.redeemed)} sub={t.wins ? `${fmtPct(t.redeemed / t.wins)} des gains · ${fmtInt(t.wins - t.redeemed)} à remettre` : undefined} />
