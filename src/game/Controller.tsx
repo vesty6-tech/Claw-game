@@ -18,7 +18,7 @@ type Phase = 'idle' | 'descending' | 'ascending'
 type Screen = 'connecting' | 'waiting' | 'playing' | 'timeup' | 'limit'
 interface Gift { name: string; description: string }
 interface Result { gift: Gift | null; claimCode: string | null; color: string }
-interface WonGift { name: string; claimCode: string }
+interface WonGift { name: string; claimCode: string; redeemedAt?: string | null }
 
 const CSS = PLATE_CSS + `
 .ctl { position: fixed; inset: 0; overflow: hidden; background: var(--paper); color: var(--ink);
@@ -131,6 +131,13 @@ const CSS = PLATE_CSS + `
 .code { display: inline-block; padding: 9px 14px 9px 18px; border-radius: 4px; background: var(--ink); color: var(--porcelain);
   font: 600 22px/1 var(--font-ui); letter-spacing: .3em; box-shadow: inset 0 0 0 1px rgba(217,192,140,.55), 0 8px 16px -10px rgba(28,26,23,.6);
   user-select: text; -webkit-user-select: text; }
+.pill.ok { height: 34px; padding: 0 22px; margin-top: 12px; }
+.gains { display: grid; gap: 6px; max-height: 150px; overflow-y: auto; padding: 8px 2px 2px; border-top: 1px solid rgba(176,141,87,.35); }
+.gain { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13.5px; text-align: left; }
+.gain-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gain-code { letter-spacing: .14em; user-select: text; -webkit-user-select: text; }
+.gain.done .gain-name { color: var(--muted-ink); }
+.gain-done { font: 600 9.5px/1 var(--font-ui); letter-spacing: .2em; text-transform: uppercase; color: var(--gold-ink); }
 .key { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 8px; margin-right: 10px; border-radius: 6px;
   font: 600 12px/1 var(--font-ui); color: var(--ink); background: #FFFEFB; border: 1px solid rgba(28,26,23,.16);
   box-shadow: 0 1px 0 rgba(28,26,23,.08); }
@@ -245,6 +252,20 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
     socketRef.current = socket
     let resultTimer: ReturnType<typeof setTimeout> | undefined
 
+    // Gifts already won on this campaign (another visit, a reload): the server is the reference.
+    fetch(`/api/campaigns/${encodeURIComponent(slug)}/me/wins`, { headers: { 'X-Player-Token': auth.token } })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: { wins: { prizeName: string; claimCode: string; redeemedAt: string | null }[] } | null) => {
+        if (!d) return
+        setWins(list => {
+          const server = d.wins.map(w => ({ name: w.prizeName, claimCode: w.claimCode, redeemedAt: w.redeemedAt }))
+          const next = [...server, ...list.filter(w => !server.some(x => x.claimCode === w.claimCode))]
+          writeJson(winsKey(slug), next)
+          return next
+        })
+      })
+      .catch(() => { /* offline: the locally kept list stays */ })
+
     socket.on('auth_required', () => signOutRef.current())
     // A phone refused for the daily limit is disconnected by the server: keep its message up.
     socket.on('disconnect', () => { setScreen(s => (s === 'limit' ? s : 'connecting')); setSlot(null); slotRef.current = null })
@@ -270,7 +291,9 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
       if (ev.slot === slotRef.current) ballColorRef.current = ev.prize?.color || '#ccc'
     })
     socket.on('result', (r: { gift: Gift | null; claimCode: string | null }) => {
-      setResult({ gift: r.gift, claimCode: r.claimCode, color: ballColorRef.current })
+      const next = { gift: r.gift, claimCode: r.claimCode, color: ballColorRef.current }
+      // A miss never covers a gift card the player has not closed yet.
+      setResult(cur => (!r.gift && cur?.gift ? cur : next))
       if (r.gift && r.claimCode) {
         buzz([150, 80, 150, 80, 260])
         const won = { name: r.gift.name, claimCode: r.claimCode }
@@ -282,8 +305,9 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
       } else {
         buzz(90)
       }
+      // A gift card stays until the player taps OK (or Rejouer); a miss fades by itself.
       clearTimeout(resultTimer)
-      resultTimer = setTimeout(() => setResult(null), r.gift ? 9000 : 2400)
+      if (!r.gift) resultTimer = setTimeout(() => setResult(cur => (cur?.gift ? cur : null)), 2400)
     })
     return () => { clearTimeout(resultTimer); socket.disconnect() }
   }, [buzz, auth.token, slug])
@@ -299,6 +323,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
   }, [buzz])
 
   const sendRequeue = useCallback(() => {
+    setResult(null)
     socketRef.current?.emit('requeue')
     setScreen('waiting'); setQueuePosition(0)
     buzz(40, true)
@@ -330,6 +355,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
             screen={screen} phase={phase} score={score} timeLeft={timeLeft} urgency={urgency}
             accent={accent} jewel={slot ? JEWEL_NAMES[slot] : ''} queuePosition={queuePosition} queueTotal={queueTotal}
             help={help} result={result} wins={wins}
+            onDismiss={() => { buzz(15, true); setResult(null) }}
           />
         </div>
 
@@ -347,10 +373,11 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
 
           <div className="ab">
             <HoldButton
-              className="btn set b round" label="B — aide" onDown={() => { buzz(15, true); setHelp(h => !h) }}
+              className="btn set b round" label={wins.length ? 'B — mes gains et aide' : 'B — aide'}
+              onDown={() => { buzz(15, true); setResult(r => (r?.gift ? null : r)); setHelp(h => !h) }}
               style={{ left: 6, top: 66, width: 66, height: 66 }}
             ><span className="stone">B</span></HoldButton>
-            <span className="label" style={{ left: 39, top: 142 }}>Aide</span>
+            <span className="label" style={{ left: 39, top: 142 }}>{wins.length ? 'Gains' : 'Aide'}</span>
             <HoldButton
               className="btn set round" label="A — attraper" disabled={!aEnabled} onDown={onA}
               style={{ right: 4, top: 6, width: 92, height: 92 }}
@@ -379,7 +406,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
 interface ScreenProps {
   screen: Screen; phase: Phase; score: number; timeLeft: number; urgency: string
   accent: string; jewel: string; queuePosition: number; queueTotal: number
-  help: boolean; result: Result | null; wins: WonGift[]
+  help: boolean; result: Result | null; wins: WonGift[]; onDismiss: () => void
 }
 
 const ballStyle = (color: string, size: number): CSSProperties => ({
@@ -398,6 +425,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="rule" style={{ margin: '12px auto' }} />
         {p.result.claimCode && <div className="code num" aria-label={`Code ${p.result.claimCode.split('').join(' ')}`}>{p.result.claimCode}</div>}
         <div className="sub" style={{ fontSize: 13, marginTop: 9 }}>Présentez ce code au stand</div>
+        <button type="button" className="btn pill ok" onClick={p.onDismiss}>OK</button>
       </div>
     )
   }
@@ -412,25 +440,32 @@ function ScreenContent(p: ScreenProps) {
     )
   }
 
+  if (p.help && p.wins.length) {
+    return (
+      <div key="gains" className="fade" style={{ width: '100%', display: 'grid', gap: 8 }}>
+        <div className="k">Mes gains</div>
+        <div className="sub" style={{ fontSize: 12.5, marginTop: -2 }}>Présentez ces codes au stand</div>
+        <div className="gains">
+          {p.wins.map(w => (
+            <div key={w.claimCode} className={`gain${w.redeemedAt ? ' done' : ''}`}>
+              <span className="gain-name">{w.name}</span>
+              {w.redeemedAt ? <span className="gain-done">Remis</span> : <b className="num gain-code">{w.claimCode}</b>}
+            </div>
+          ))}
+        </div>
+        <div className="sub" style={{ fontSize: 12 }}><span className="key" style={{ minWidth: 24, height: 20, marginRight: 6 }}>◀ ▶</span>déplacer · <b>A</b> attraper · <b>B</b> fermer</div>
+      </div>
+    )
+  }
+
   if (p.help) {
     return (
-      <div key="help" className="fade" style={{ display: 'grid', gap: p.wins.length ? 10 : 14, fontSize: 15, justifyItems: 'start' }}>
+      <div key="help" className="fade" style={{ display: 'grid', gap: 14, fontSize: 15, justifyItems: 'start' }}>
         <div className="k" style={{ justifySelf: 'center' }}>Comment jouer</div>
         <div className="serif" style={{ fontSize: 28, lineHeight: 1, justifySelf: 'center', marginBottom: 4 }}>La pince</div>
         <div><span className="key">◀ ▶</span>déplacer la pince</div>
         <div><span className="key">A</span>descendre et attraper</div>
         <div className="sub" style={{ justifySelf: 'center', marginTop: 2 }}>{TURN_DURATION} s par tour · 3 joueurs max</div>
-        {p.wins.length > 0 && (
-          <div style={{ justifySelf: 'stretch', borderTop: '1px solid rgba(176,141,87,.35)', paddingTop: 9, display: 'grid', gap: 5 }}>
-            <div className="k" style={{ textAlign: 'center' }}>Mes gains · à présenter au stand</div>
-            {p.wins.slice(-3).map(w => (
-              <div key={w.claimCode} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13.5 }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
-                <b className="num" style={{ letterSpacing: '.14em' }}>{w.claimCode}</b>
-              </div>
-            ))}
-          </div>
-        )}
         <div className="k" style={{ justifySelf: 'center', marginTop: 2 }}>B pour fermer</div>
       </div>
     )
@@ -443,6 +478,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: '14px 0 0' }}>À <em>demain</em> !</div>
         <div className="rule" />
         <div className="sub">Tu as joué toutes tes parties pour aujourd'hui.</div>
+        {p.wins.length > 0 && <div className="k" style={{ marginTop: 12 }}>{p.wins.length} gain{p.wins.length > 1 ? 's' : ''} · touche B</div>}
       </div>
     )
   }
@@ -483,6 +519,7 @@ function ScreenContent(p: ScreenProps) {
         <div className="serif" style={{ fontSize: 42, lineHeight: 1.05, margin: '14px 0 0' }}>Temps <em>écoulé</em></div>
         <div className="rule" />
         <div className="sub">Appuie sur A pour rejouer</div>
+        {p.wins.length > 0 && <div className="k" style={{ marginTop: 12 }}>{p.wins.length} gain{p.wins.length > 1 ? 's' : ''} · touche B</div>}
       </div>
     )
   }

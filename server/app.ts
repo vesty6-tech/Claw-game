@@ -8,11 +8,11 @@ import { publicApi } from './publicApi'
 import { Rooms } from './rooms'
 
 /** HTTP + socket.io server, without listening (tests listen on port 0). */
-export function createApp(opts: { distDir: string }) {
+export function createApp(opts: { distDir: string; turnSeconds?: number }) {
   const app = express()
   const httpServer = createServer(app)
   const io = new Server(httpServer, { cors: { origin: '*' } })
-  const rooms = new Rooms(io)
+  const rooms = new Rooms(io, { turnSeconds: opts.turnSeconds })
 
   app.set('trust proxy', 1)
   app.disable('x-powered-by')

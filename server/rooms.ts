@@ -26,7 +26,8 @@ interface Player {
   isMovingRight: boolean
   timeLeft: number
   holdLeft: number // seconds the claw stays at the bottom while closing
-  playId: Promise<string | null>
+  /** The play row of this turn; created on the turn's first move or grab, null while untouched. */
+  playId: Promise<string | null> | null
 }
 
 interface Ball {
@@ -79,7 +80,10 @@ export class Room {
   private infoKey: string
   private prevTime = Date.now()
 
-  constructor(private io: Server, public campaign: CampaignRow, private onDrop: (room: Room) => void) {
+  constructor(
+    private io: Server, public campaign: CampaignRow, private onDrop: (room: Room) => void,
+    private turnSeconds = TURN_DURATION,
+  ) {
     this.key = `c:${campaign.id}`
     this.theme = isTheme(campaign.ball_theme) ? campaign.ball_theme : 'studio'
     this.balls = freshBalls(this.theme)
@@ -158,11 +162,13 @@ export class Room {
       if (!p || p.phase !== 'idle') return
       p.isMovingLeft = msg?.dir === 'left'
       p.isMovingRight = msg?.dir === 'right'
+      if (p.isMovingLeft || p.isMovingRight) this.touchPlay(p)
     })
 
     socket.on('grab', () => {
       const p = this.players.get(socket.id)
       if (!p || p.phase !== 'idle') return
+      this.touchPlay(p)
       p.isMovingLeft = false
       p.isMovingRight = false
       p.phase = 'descending'
@@ -238,8 +244,15 @@ export class Room {
     return startPlay(this.campaign.id, d.player.id).catch(e => { console.error('[room] startPlay', e); return null })
   }
 
+  /** A turn becomes a play (and counts toward the daily limit) only once the player acts. */
+  private touchPlay(p: Player) {
+    if (!p.playId) p.playId = this.beginPlay(p.socketId)
+  }
+
   private endTurn(p: Player) {
-    p.playId.then(id => { if (id) return endPlay(id) }).catch(e => console.error('[room] endPlay', e))
+    const playId = p.playId
+    p.playId = null
+    playId?.then(id => { if (id) return endPlay(id) }).catch(e => console.error('[room] endPlay', e))
   }
 
   // ---- Game ----
@@ -287,9 +300,9 @@ export class Room {
       score: 0,
       isMovingLeft: false,
       isMovingRight: false,
-      timeLeft: TURN_DURATION,
+      timeLeft: this.turnSeconds,
       holdLeft: 0,
-      playId: this.beginPlay(socket.id),
+      playId: null,
     })
     socket.emit('assigned', { slot, color: PLAYER_COLORS[slot] })
   }
@@ -314,10 +327,10 @@ export class Room {
     this.releaseGrab(p)
     this.endTurn(p)
     this.players.delete(socketId)
-    this.sock(socketId)?.emit('time_up')
-    if (this.canStartPlay(socketId)) this.queue.push(socketId)
+    // No automatic requeue: the phone shows "Rejouer" and the player goes back to the end of
+    // the queue only by pressing it, so an abandoned phone does not cycle through turns.
+    if (this.canStartPlay(socketId)) this.sock(socketId)?.emit('time_up')
     else this.sendLimit(socketId)
-    this.broadcastQueuePositions()
     this.tryAssignQueue()
   }
 
@@ -345,7 +358,7 @@ export class Room {
     const { socketId, playerId, slot, name, score } = p
     let res: Awaited<ReturnType<typeof drawPrize>> = null
     try {
-      res = await drawPrize({ campaignId: this.campaign.id, playerId, playId: await p.playId })
+      res = await drawPrize({ campaignId: this.campaign.id, playerId, playId: p.playId ? await p.playId : null })
     } catch (e) {
       console.error('[room] draw failed', e)
     }
@@ -401,12 +414,12 @@ export class Room {
 
       player.timeLeft -= dt
       if (player.timeLeft <= 0 && player.phase === 'idle') {
-        if (this.queue.length > 0 || !this.canStartPlay(player.socketId)) toKick.push(player.socketId)
+        const played = player.playId !== null
+        if (!played || this.queue.length > 0 || !this.canStartPlay(player.socketId)) toKick.push(player.socketId)
         else {
-          // Nobody waiting: the turn rolls over into a new play.
+          // Played this turn and nobody waiting: a fresh turn, which counts only if used.
           this.endTurn(player)
-          player.playId = this.beginPlay(player.socketId)
-          player.timeLeft = TURN_DURATION
+          player.timeLeft = this.turnSeconds
         }
       }
     }
@@ -419,7 +432,7 @@ export class Room {
 export class Rooms {
   private rooms = new Map<string, Room>()
 
-  constructor(private io: Server) {
+  constructor(private io: Server, private opts: { turnSeconds?: number } = {}) {
     io.on('connection', socket => {
       let room: Room | null = null
       let gone = false
@@ -440,7 +453,7 @@ export class Rooms {
   private roomFor(c: CampaignRow) {
     let room = this.rooms.get(c.id)
     if (!room) {
-      room = new Room(this.io, c, r => { if (this.rooms.get(c.id) === r) this.rooms.delete(c.id) })
+      room = new Room(this.io, c, r => { if (this.rooms.get(c.id) === r) this.rooms.delete(c.id) }, this.opts.turnSeconds)
       this.rooms.set(c.id, room)
     }
     return room

@@ -201,3 +201,13 @@ export async function playersCsv(campaignId: string, optInOnly: boolean) {
   }
   return toCsv(rows)
 }
+
+/** A player's own gifts, for their phone ("Mes gains"); no other player's data. */
+export async function listPlayerWins(playerId: string) {
+  const r = await db().query<{ prize_name: string; description: string; claim_code: string; won_at: Date; redeemed_at: Date | null }>(
+    `SELECT pr.name AS prize_name, pr.description, w.claim_code, w.won_at, w.redeemed_at
+     FROM wins w JOIN prizes pr ON pr.id = w.prize_id WHERE w.player_id = $1 ORDER BY w.won_at`, [playerId])
+  return r.rows.map(w => ({
+    prizeName: w.prize_name, description: w.description, claimCode: w.claim_code, wonAt: iso(w.won_at), redeemedAt: iso(w.redeemed_at),
+  }))
+}
