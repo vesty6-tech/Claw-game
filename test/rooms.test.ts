@@ -137,3 +137,18 @@ test('GET /api/campaigns/:slug/me/wins returns the player\'s own gifts', async (
   assert.equal((await fetch(url)).status, 401)
   assert.equal((await fetch(url, { headers: { 'X-Player-Token': otherToken } })).status, 401, 'token of another campaign')
 })
+
+test('a screen waiting for the opening flips to live at the start time', async () => {
+  const startsAt = new Date(Date.now() + 1200)
+  const c = await makeCampaign({ startsAt: startsAt.toISOString(), endsAt: new Date(Date.now() + 3600_000).toISOString() })
+  const states: { state: string; at: number }[] = []
+  const screen = connect(base, { query: { type: 'screen', campaign: c.slug }, transports: ['websocket'], reconnection: false })
+  sockets.push(screen)
+  screen.on('campaign', (info: { state: string }) => states.push({ state: info.state, at: Date.now() }))
+  const t0 = Date.now()
+  while (!states.some(s => s.state === 'live') && Date.now() - t0 < 4000) await sleep(20)
+  assert.equal(states[0]?.state, 'upcoming')
+  const live = states.find(s => s.state === 'live')
+  assert.ok(live, 'switched to live without waiting for the 10 s refresh')
+  assert.ok(live.at >= startsAt.getTime() && live.at - startsAt.getTime() < 1000, `flipped ${live.at - startsAt.getTime()} ms after the start`)
+})

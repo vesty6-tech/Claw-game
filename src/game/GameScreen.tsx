@@ -3,6 +3,7 @@ import { io, Socket } from 'socket.io-client'
 import QRCode from 'qrcode'
 import { ClawScene, type Look, PLAYER_COLORS, PlayerView, PrizeView, TimerAnchor } from './scene/ClawScene'
 import { closedCopy, slugFromPath, type CampaignInfo } from './campaign'
+import { Countdown } from './Countdown'
 
 const params = new URLSearchParams(window.location.search)
 // Ball mix: the campaign's own, unless the URL forces one (?theme=neon).
@@ -101,9 +102,14 @@ const LUXE_CSS = `
   .luxe .toast-gift { font: 500 clamp(26px, 2.3vw, 44px)/1.08 var(--serif); letter-spacing: -0.005em; margin-top: 14px; max-width: 18ch; margin-inline: auto; }
   .luxe .toast.miss { min-width: clamp(220px, 19vw, 360px); padding-bottom: clamp(14px, 1.3vw, 24px); }
   .luxe .toast.miss .toast-title { font-size: clamp(28px, 2.5vw, 46px); margin: 10px 0 12px; }
-  .luxe .state-title { font: 600 clamp(20px, 1.75vw, 34px)/1.08 var(--serif); margin: clamp(12px, 1vw, 18px) auto 0; letter-spacing: -0.005em; max-width: 16ch; }
-  .luxe .state-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); display: block; white-space: nowrap; }
-  .luxe .state-card { min-width: clamp(200px, 17vw, 320px); max-width: clamp(240px, 22vw, 400px); }
+  .luxe .state-title { font: 600 clamp(20px, 1.75vw, 34px)/1.08 var(--serif); margin: clamp(12px, 1vw, 18px) auto 0; letter-spacing: -0.005em; text-wrap: balance; }
+  .luxe .state-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); display: block; text-wrap: balance; }
+  .luxe .state-card { width: clamp(240px, 21vw, 400px); }
+  .luxe .cd { display: flex; justify-content: center; margin-top: clamp(14px, 1.2vw, 22px); }
+  .luxe .cd-u { display: grid; justify-items: center; gap: clamp(5px, 0.45vw, 8px); padding: 0 clamp(8px, 0.8vw, 14px); }
+  .luxe .cd-u + .cd-u { border-left: 1px solid rgba(176,141,87,0.38); }
+  .luxe .cd-n { font: 500 clamp(26px, 2.5vw, 48px)/1 var(--serif); letter-spacing: 0; }
+  .luxe .cd-l { font: 600 clamp(8px, 0.55vw, 10px)/1 'Inter Tight', system-ui, sans-serif; letter-spacing: 0.22em; text-transform: uppercase; color: var(--gold-deep); }
   .luxe .pearl {
     width: clamp(22px, 1.8vw, 32px); aspect-ratio: 1; border-radius: 50%; margin: 14px auto 0;
     box-shadow: 0 6px 14px -6px rgba(60,45,25,0.5);
@@ -278,6 +284,7 @@ export default function GameScreen() {
         <div key={campaign!.state} className="qr-card state-card">
           <div className="label">{closed.eyebrow}</div>
           <div className="state-title">{closed.title} <em>{closed.em}</em></div>
+          {campaign!.state === 'upcoming' && <Countdown to={campaign!.startsAt} />}
           <div className="rule" style={{ margin: 'clamp(12px, 1vw, 18px) auto 0', width: '40%' }} />
           <div className="qr-sub" style={{ marginTop: 10 }}>{campaign!.clientName || closed.sub}</div>
         </div>
@@ -322,6 +329,10 @@ export default function GameScreen() {
           .qr-bubbles { align-items: center !important; margin-bottom: 0 !important; }
         }
         .num { font-variant-numeric: tabular-nums; }
+        .cd-neon { display: flex; justify-content: center; gap: 14px; margin-top: 10px; }
+        .cd-neon .cd-u { display: grid; justify-items: center; gap: 3px; }
+        .cd-neon .cd-n { font-weight: 800; font-size: 1.5em; letter-spacing: -0.02em; }
+        .cd-neon .cd-l { font-size: 0.5em; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.7; }
       `}</style>
       <canvas ref={glRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }} />
 
@@ -376,6 +387,7 @@ export default function GameScreen() {
       {LOOK === 'neon' && closed && (
         <div style={{ ...bubble, position: 'absolute', left: '50%', bottom: 'clamp(40px, 13vh, 140px)', transform: 'translateX(-50%)', fontSize: 'clamp(14px, 1.3vw, 22px)', padding: '14px 26px' }}>
           {closed.title} {closed.em}
+          {campaign!.state === 'upcoming' && <Countdown to={campaign!.startsAt} className="cd-neon" />}
         </div>
       )}
 

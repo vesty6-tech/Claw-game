@@ -81,6 +81,7 @@ export class Room {
   private loop: ReturnType<typeof setInterval>
   private refresher: ReturnType<typeof setInterval>
   private dropTimer: ReturnType<typeof setTimeout> | null = null
+  private boundaryTimer: ReturnType<typeof setTimeout> | null = null
   private infoKey: string
   private prevTime = Date.now()
 
@@ -94,6 +95,7 @@ export class Room {
     this.infoKey = JSON.stringify(campaignInfo(campaign))
     this.loop = setInterval(() => this.tick(), 16)
     this.refresher = setInterval(() => { this.refresh().catch(e => console.error('[room] refresh', e)) }, REFRESH_MS)
+    this.scheduleBoundary()
   }
 
   get live() { return campaignState(this.campaign) === 'live' }
@@ -131,6 +133,7 @@ export class Room {
   stop() {
     clearInterval(this.loop)
     clearInterval(this.refresher)
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer)
     if (this.dropTimer) clearTimeout(this.dropTimer)
     for (const p of this.players.values()) this.endTurn(p)
     this.players.clear()
@@ -196,10 +199,25 @@ export class Room {
 
   // ---- Campaign changes (admin edits, start/end times) ----
 
+  /** Re-check exactly when the campaign opens or ends, so screens flip at the announced time. */
+  private scheduleBoundary() {
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer)
+    this.boundaryTimer = null
+    const now = Date.now()
+    const next = [new Date(this.campaign.starts_at).getTime(), new Date(this.campaign.ends_at).getTime()]
+      .filter(t => t > now).sort((a, b) => a - b)[0]
+    // setTimeout overflows past ~24.8 days; the periodic refresh covers anything further.
+    if (next === undefined || next - now > 20 * 24 * 3600_000) return
+    this.boundaryTimer = setTimeout(() => {
+      this.refresh().catch(e => console.error('[room] refresh', e))
+    }, next - now + 50)
+  }
+
   async refresh() {
     const fresh = await getCampaignById(this.campaign.id)
     if (fresh) this.campaign = fresh
     else this.campaign = { ...this.campaign, status: 'archived' }
+    this.scheduleBoundary()
     this.applyTheme()
     const info = campaignInfo(this.campaign)
     const key = JSON.stringify(info)

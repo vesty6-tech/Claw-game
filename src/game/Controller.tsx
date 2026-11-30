@@ -198,7 +198,10 @@ export default function Controller() {
   if (load.status === 'loading') return <StateCard kind="loading" />
   if (load.status === 'error') return <StateCard kind="error" retry={reload} />
   if (!campaign || !slug) return <StateCard kind="missing" />
-  if (campaign.state !== 'live') return <StateCard kind="closed" campaign={campaign} />
+  // At the opening time the countdown reloads the campaign, which then shows the sign-up.
+  // A phone clock a little ahead of the server's would ask too early: ask again shortly after.
+  const onOpen = () => { reload(); setTimeout(reload, 2000); setTimeout(reload, 6000) }
+  if (campaign.state !== 'live') return <StateCard kind="closed" campaign={campaign} onOpen={onOpen} />
 
   const auth = slug in authBySlug ? authBySlug[slug] : readAuth(slug)
   const save = (a: Auth | null) => {
