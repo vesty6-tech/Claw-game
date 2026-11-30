@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import { db, isUuid } from './db'
 import { campaignState, getCampaignBySlug, type CampaignRow } from './campaigns'
 import { formatFrLong, formatFrStamp, parisDay } from './time'
+import { emailKey, isDisposable } from './email'
 
 // Bump when the terms text changes, so each registration records which version was accepted.
 export const TERMS_VERSION = '2026-11-28'
@@ -31,7 +32,20 @@ export function closedMessage(c: CampaignRow, now = new Date()) {
   }
 }
 
-export async function register(slug: unknown, body: unknown, now = new Date()): Promise<RegisterResult> {
+export interface DeviceContext {
+  /** Phone identifiers: the server's long-lived cookie and the page's own stored id. */
+  deviceIds?: string[]
+  ip?: string
+  userAgent?: string
+}
+
+const DEVICE_RE = /^[A-Za-z0-9-]{8,64}$/
+
+/**
+ * Sign-up, with one participation per person: the same mailbox (whatever its variant) is the
+ * same player, and a phone that already played for one address cannot sign up another one.
+ */
+export async function register(slug: unknown, body: unknown, ctx: DeviceContext = {}, now = new Date()): Promise<RegisterResult> {
   const c = await getCampaignBySlug(slug)
   if (!c || c.status === 'draft' || c.status === 'archived') return { ok: false, status: 404, error: 'Jeu introuvable.' }
   const closed = closedMessage(c, now)
@@ -45,17 +59,55 @@ export async function register(slug: unknown, body: unknown, now = new Date()): 
   if (!firstName) return { ok: false, status: 400, error: 'Indique ton prénom.' }
   if (email.length > 254 || !EMAIL.test(email)) return { ok: false, status: 400, error: 'Adresse email invalide.' }
   if (b.acceptTerms !== true) return { ok: false, status: 400, error: "Tu dois accepter les conditions d'utilisation." }
+  if (isDisposable(email)) return { ok: false, status: 400, error: 'Les adresses email jetables ne sont pas acceptées. Utilise ton adresse habituelle.' }
 
-  // Same email in the same campaign = same player: keep its token (other devices stay signed
-  // in) and refresh the first name and consent.
-  const r = await db().query<{ token: string; first_name: string }>(
-    `INSERT INTO players (campaign_id, token, first_name, email, marketing_opt_in, terms_version, accepted_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (campaign_id, email) DO UPDATE SET first_name = EXCLUDED.first_name,
-       marketing_opt_in = EXCLUDED.marketing_opt_in, terms_version = EXCLUDED.terms_version
-     RETURNING token, first_name`,
-    [c.id, randomUUID(), firstName, email, b.marketingOptIn === true, TERMS_VERSION, now.toISOString()])
-  return { ok: true, token: r.rows[0].token, firstName: r.rows[0].first_name }
+  const key = emailKey(email)
+  const devices = [...new Set((ctx.deviceIds ?? []).filter(d => typeof d === 'string' && DEVICE_RE.test(d)))]
+
+  return db().tx(async q => {
+    // One sign-up at a time per campaign, so two tabs cannot race past the checks below.
+    await q.query('SELECT id FROM campaigns WHERE id = $1 FOR UPDATE', [c.id])
+    const existing = (await q.query<PlayerRow>(
+      'SELECT * FROM players WHERE campaign_id = $1 AND email_key = $2 ORDER BY accepted_at LIMIT 1', [c.id, key])).rows[0]
+
+    if (devices.length) {
+      const ph = devices.map((_, i) => `$${i + 2}`).join(', ')
+      const owners = (await q.query<{ player_id: string }>(
+        `SELECT DISTINCT player_id FROM player_devices WHERE campaign_id = $1 AND device_id IN (${ph})`, [c.id, ...devices])).rows
+      if (owners.some(o => o.player_id !== existing?.id)) {
+        return { ok: false as const, status: 409, error: 'Ce téléphone a déjà servi à jouer avec une autre adresse email. Une seule participation par personne.' }
+      }
+    }
+
+    // Same mailbox = same player: keep its token (its other devices stay signed in), refresh
+    // the first name and consent.
+    const player = existing
+      ? (await q.query<PlayerRow>(
+          `UPDATE players SET first_name = $2, marketing_opt_in = $3, terms_version = $4 WHERE id = $1 RETURNING *`,
+          [existing.id, firstName, b.marketingOptIn === true, TERMS_VERSION])).rows[0]
+      : (await q.query<PlayerRow>(
+          `INSERT INTO players (campaign_id, token, first_name, email, email_key, marketing_opt_in, terms_version, accepted_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+          [c.id, randomUUID(), firstName, email, key, b.marketingOptIn === true, TERMS_VERSION, now.toISOString()])).rows[0]
+
+    for (const d of devices) {
+      await q.query(
+        `INSERT INTO player_devices (campaign_id, device_id, player_id, ip, user_agent) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (campaign_id, device_id) DO NOTHING`,
+        [c.id, d, player.id, ctx.ip?.slice(0, 64) ?? null, ctx.userAgent?.slice(0, 300) ?? null])
+    }
+    return { ok: true as const, token: player.token, firstName: player.first_name }
+  })
+}
+
+/** What the player has used of their participation: plays (total, today) and gift. */
+export async function participation(playerId: string, now = new Date()) {
+  const r = await db().query<{ total: number; today: number; won: boolean }>(
+    `SELECT (SELECT count(*)::int FROM plays WHERE player_id = $1) AS total,
+       (SELECT count(*)::int FROM plays WHERE player_id = $1
+          AND to_char(started_at AT TIME ZONE 'Europe/Paris', 'YYYY-MM-DD') = $2) AS today,
+       EXISTS (SELECT 1 FROM wins WHERE player_id = $1) AS won`, [playerId, parisDay(now)])
+  return r.rows[0]
 }
 
 export async function findPlayerByToken(token: unknown) {

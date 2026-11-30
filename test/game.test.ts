@@ -63,9 +63,9 @@ test('drawPrize: concurrent draws never exceed stock', async () => {
     { name: 'Gourde', stockTotal: 5, weight: 1 },
     { name: 'Casquette', stockTotal: 3, weight: 1 },
   ] })
-  const players = await Promise.all(Array.from({ length: 3 }, () => makePlayer(c.id)))
-  const results = await Promise.all(Array.from({ length: 60 }, (_, i) =>
-    drawPrize({ campaignId: c.id, playerId: players[i % 3].id, playId: null })))
+  // One gift per person: 60 different people grabbing at once.
+  const players = await Promise.all(Array.from({ length: 60 }, () => makePlayer(c.id)))
+  const results = await Promise.all(players.map(p => drawPrize({ campaignId: c.id, playerId: p.id, playId: null })))
   const won = results.filter(Boolean)
   assert.equal(won.length, 8, 'exactly the 8 units in stock are given')
   const prizes = await listPrizes(c.id)
@@ -76,17 +76,21 @@ test('drawPrize: concurrent draws never exceed stock', async () => {
 
 test('drawPrize: daily cap resets the next Paris day; grabs counted on the play', async () => {
   const c = await makeCampaign({ prizes: [{ name: 'Tee-shirt', stockTotal: 10, weight: 1, dailyCap: 2 }] })
+  const day1 = new Date('2026-12-12T10:00:00Z'), day2 = new Date(day1.getTime() + DAY)
+  const drawDay = async (day: Date) => {
+    const out = []
+    for (let i = 0; i < 5; i++) out.push(await drawPrize({ campaignId: c.id, playerId: (await makePlayer(c.id)).id, playId: null }, Math.random, day))
+    return out.filter(Boolean).length
+  }
+  assert.equal(await drawDay(day1), 2)
+  assert.equal(await drawDay(day2), 2)
+
+  // Every ball brought up counts as a grab on the play, gift or not.
   const p = await makePlayer(c.id)
   const play = (await db.query<{ id: string }>('INSERT INTO plays (campaign_id, player_id) VALUES ($1, $2) RETURNING id', [c.id, p.id])).rows[0]
-  const day1 = new Date('2026-12-12T10:00:00Z'), day2 = new Date(day1.getTime() + DAY)
-  const r1 = []
-  for (let i = 0; i < 5; i++) r1.push(await drawPrize({ campaignId: c.id, playerId: p.id, playId: play.id }, Math.random, day1))
-  assert.equal(r1.filter(Boolean).length, 2)
-  const r2 = []
-  for (let i = 0; i < 5; i++) r2.push(await drawPrize({ campaignId: c.id, playerId: p.id, playId: play.id }, Math.random, day2))
-  assert.equal(r2.filter(Boolean).length, 2)
+  for (let i = 0; i < 3; i++) await drawPrize({ campaignId: c.id, playerId: p.id, playId: play.id }, Math.random, day2)
   const g = (await db.query<{ grabs: number }>('SELECT grabs FROM plays WHERE id = $1', [play.id])).rows[0]
-  assert.equal(g.grabs, 10)
+  assert.equal(g.grabs, 3)
 })
 
 test('registration: refused unless the campaign is live; same email = same player', async () => {

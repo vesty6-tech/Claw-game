@@ -43,6 +43,23 @@ export function closedCopy(c: Pick<CampaignInfo, 'state' | 'startsAt'> | null) {
   }
 }
 
+/** This phone's own id, kept across campaigns; sent at sign-up next to the server's cookie. */
+export function deviceId() {
+  const KEY = 'claw.device'
+  try {
+    let id = localStorage.getItem(KEY)
+    if (!id || !/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+      id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : Array.from({ length: 4 }, () => Math.random().toString(36).slice(2, 10)).join('-')
+      localStorage.setItem(KEY, id)
+    }
+    return id
+  } catch {
+    return undefined
+  }
+}
+
 type Load = { status: 'loading' } | { status: 'ok'; campaign: PublicCampaign } | { status: 'missing' } | { status: 'error' }
 
 /**

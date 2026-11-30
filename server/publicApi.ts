@@ -1,21 +1,51 @@
-import { Router } from 'express'
+import { Router, type Request, type Response } from 'express'
+import { randomUUID } from 'crypto'
+import { readCookie } from './auth'
 import { getCampaignBySlug, publicCampaign, resolveDefaultCampaign } from './campaigns'
 import { findPlayerByToken, listPlayerWins, register } from './players'
 import { ah, throttle } from './http'
 
 const allowSignup = throttle(30, 10 * 60_000)
 
+// Long-lived phone identifier, httpOnly so page scripts (and players) cannot read or swap it.
+// It survives a new email, a VPN or a cleared localStorage; the page also sends its own stored
+// id, and both are tied to the player at sign-up.
+const DEVICE_COOKIE = 'claw_dev'
+
+function deviceCookie(req: Request, res: Response) {
+  let id = readCookie(req, DEVICE_COOKIE)
+  if (!id || !/^[A-Za-z0-9-]{8,64}$/.test(id)) {
+    id = randomUUID()
+    res.cookie(DEVICE_COOKIE, id, {
+      httpOnly: true, sameSite: 'lax', secure: req.secure || process.env.NODE_ENV === 'production',
+      maxAge: 400 * 24 * 3600 * 1000, path: '/',
+    })
+  }
+  return id
+}
+
+function deviceContext(req: Request, res: Response) {
+  const fromPage = (req.body as { deviceId?: unknown } | undefined)?.deviceId
+  return {
+    deviceIds: [deviceCookie(req, res), ...(typeof fromPage === 'string' ? [fromPage] : [])],
+    ip: req.ip,
+    userAgent: req.get('user-agent'),
+  }
+}
+
 export function publicApi() {
   const r = Router()
 
   r.get('/campaigns/:slug', ah(async (req, res) => {
+    deviceCookie(req, res)
     const c = await getCampaignBySlug(req.params.slug)
     if (!c || c.status === 'draft' || c.status === 'archived') return res.status(404).json({ error: 'Jeu introuvable.' })
     res.json(await publicCampaign(c))
   }))
 
   // Campaign behind the legacy /game and /controller URLs (same shape as /campaigns/:slug).
-  r.get('/default-campaign', ah(async (_req, res) => {
+  r.get('/default-campaign', ah(async (req, res) => {
+    deviceCookie(req, res)
     const c = await resolveDefaultCampaign()
     if (!c || c.status === 'draft' || c.status === 'archived') return res.status(404).json({ error: 'Aucun jeu en cours.' })
     res.json(await publicCampaign(c))
@@ -23,7 +53,7 @@ export function publicApi() {
 
   r.post('/campaigns/:slug/register', ah(async (req, res) => {
     if (!allowSignup(req.ip ?? '')) return res.status(429).json({ ok: false, error: 'Trop de tentatives, réessaie dans quelques minutes.' })
-    const out = await register(req.params.slug, req.body)
+    const out = await register(req.params.slug, req.body, deviceContext(req, res))
     if (out.ok) return res.json(out)
     res.status(out.status).json({ ok: false, error: out.error })
   }))
@@ -42,7 +72,7 @@ export function publicApi() {
   r.post('/register', ah(async (req, res) => {
     if (!allowSignup(req.ip ?? '')) return res.status(429).json({ ok: false, error: 'Trop de tentatives, réessaie dans quelques minutes.' })
     const c = await resolveDefaultCampaign()
-    const out = await register(c?.slug ?? '', req.body)
+    const out = await register(c?.slug ?? '', req.body, deviceContext(req, res))
     if (out.ok) return res.json(out)
     res.status(out.status).json({ ok: false, error: out.error })
   }))

@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { closedCopy, type CampaignInfo, type PublicCampaign } from './campaign'
+import { closedCopy, deviceId, type CampaignInfo, type PublicCampaign } from './campaign'
+import { Countdown } from './Countdown'
 
 export interface Auth { token: string; firstName: string }
 
@@ -33,7 +34,7 @@ const CSS = PLATE_CSS + `
   font: 600 10.5px/1 var(--font-ui); letter-spacing: .28em; text-transform: uppercase; color: var(--gold-ink); }
 .eyebrow::before, .eyebrow::after { content: ''; width: 26px; height: 1px; background: var(--gold); opacity: .7; }
 
-.su h1 { margin: 18px 0 8px; text-align: center; font: 500 44px/1 var(--font-display); letter-spacing: -.01em; color: var(--ink); }
+.su h1 { margin: 18px 0 8px; text-align: center; font: 500 44px/1 var(--font-display); letter-spacing: -.01em; color: var(--ink); text-wrap: balance; }
 .su h1 em { font-style: italic; color: var(--gold-ink); }
 .su p.lead { margin: 0 0 26px; text-align: center; color: var(--muted-ink); font-size: 15px; line-height: 1.45; }
 
@@ -83,6 +84,12 @@ const CSS = PLATE_CSS + `
 .su .spin { width: 40px; height: 40px; margin: 22px auto 6px; border-radius: 50%;
   border: 1.5px solid rgba(28,26,23,.10); border-top-color: var(--gold); animation: su-spin 1.2s linear infinite; }
 @keyframes su-spin { to { transform: rotate(360deg) } }
+.su .cd { display: flex; justify-content: center; margin: 20px 0 2px; }
+.su .cd-u { display: grid; justify-items: center; gap: 6px; padding: 0 12px; }
+.su .cd-u + .cd-u { border-left: 1px solid rgba(176,141,87,.38); }
+.su .cd-n { font: 500 38px/1 var(--font-display); color: var(--ink); font-variant-numeric: lining-nums tabular-nums; }
+.su .cd-l { font: 600 9.5px/1 var(--font-ui); letter-spacing: .22em; text-transform: uppercase; color: var(--gold-ink); }
+@media (max-width: 350px) { .su .cd-u { padding: 0 8px; } .su .cd-n { font-size: 32px; } }
 
 @media (prefers-reduced-motion: reduce) { .su-wrap { animation: none; } }
 `
@@ -109,7 +116,7 @@ export function SponsorPlate({ client, height = 40, padX = 14, padY = 9 }: { cli
   )
 }
 
-type CardKind = { kind: 'loading' } | { kind: 'missing' } | { kind: 'error'; retry: () => void } | { kind: 'closed'; campaign: CampaignInfo }
+type CardKind = { kind: 'loading' } | { kind: 'missing' } | { kind: 'error'; retry: () => void } | { kind: 'closed'; campaign: CampaignInfo; onOpen?: () => void }
 
 /** Same card as the sign-up form, for a campaign that cannot take players (or is loading). */
 export function StateCard(p: CardKind) {
@@ -137,6 +144,7 @@ export function StateCard(p: CardKind) {
             <>
               <div className="eyebrow">{c?.clientName || copy.eyebrow}</div>
               <h1 style={{ fontSize: 38, lineHeight: 1.05 }}>{copy.title} <em>{copy.em}</em></h1>
+              {c?.state === 'upcoming' && p.kind === 'closed' && <Countdown to={c.startsAt} onDone={p.onOpen} />}
               <p className="state-sub" style={{ marginTop: 14 }}>{copy.sub}</p>
             </>
           )}
@@ -163,7 +171,7 @@ export default function Signup({ campaign, onDone }: { campaign: PublicCampaign;
       const res = await fetch(`/api/campaigns/${encodeURIComponent(campaign.slug)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ firstName, email, acceptTerms, marketingOptIn }),
+        body: JSON.stringify({ firstName, email, acceptTerms, marketingOptIn, deviceId: deviceId() }),
       })
       const data = await res.json()
       if (!data.ok) { setError(data.error ?? 'Inscription impossible.'); return }
