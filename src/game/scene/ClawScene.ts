@@ -7,6 +7,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { N8AOPass } from 'n8ao'
+import type { Pass } from 'three/examples/jsm/postprocessing/Pass.js'
+import { GlintBloomPass } from './GlintBloomPass'
 import { BallWorld, Sphere } from './physics'
 
 export interface PlayerView {
@@ -22,7 +24,8 @@ export interface PlayerView {
 export interface PrizeView { id: number; color: string; kind?: string; grabbed: boolean }
 export interface TimerAnchor { slot: number; x: number; y: number; timeLeft: number }
 
-export const PLAYER_COLORS: Record<number, string> = { 1: '#e74c3c', 2: '#3498db', 3: '#2ecc71' }
+// Jewel tones: rubis, saphir, émeraude.
+export const PLAYER_COLORS: Record<number, string> = { 1: '#A8343A', 2: '#2C5491', 3: '#2B7457' }
 
 const BALL_CAP = 420
 const EXPECTED_BALLS = 300
@@ -30,20 +33,22 @@ const PILE_FILL = 0.42
 const FRAME_DEPTH = 1.2
 const LOGO_URL = '/brand/logo.png'
 const PLAQUE_COLOR = '#0f0a1b'
+const INK = '#1c1a17'
+const BRASS = '#d6b97f'
 
 
 // Final grade after tone mapping: soft vignette and fine film grain.
 const FinishShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, vignette: { value: 0.84 }, grain: { value: 0.022 } },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float time; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time; uniform float vignette; uniform float grain; varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
       vec2 d = (vUv - 0.5) * vec2(1.0, 0.85);
-      c.rgb *= mix(0.84, 1.0, smoothstep(0.78, 0.2, length(d)));
-      c.rgb += (hash(vUv * 1024.0 + fract(time)) - 0.5) * 0.022;
+      c.rgb *= mix(vignette, 1.0, smoothstep(0.78, 0.2, length(d)));
+      c.rgb += (hash(vUv * 1024.0 + fract(time)) - 0.5) * grain;
       gl_FragColor = c;
     }`,
 }
@@ -97,23 +102,33 @@ function lightboxEnvironment() {
   return env
 }
 
-// Warm photo studio: cream walls, a big soft ceiling box and a peach bounce, so satin
-// silver reflects a light room the way it does in a product shot.
-function warmStudioEnvironment() {
+// Jewellery-window studio: an ivory room with a big ceiling softbox, two tall strip boxes
+// either side of the camera and dark flags between them. Mirror and gold balls pick up
+// long crisp highlights and dark edges, the way polished metal reads in a luxury shot.
+function luxeEnvironment() {
   const env = new THREE.Scene()
-  const basic = (c: THREE.Color) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide })
-  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), basic(new THREE.Color(0.93, 0.86, 0.74)))
+  const basic = (r: number, g: number, b: number) =>
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(r, g, b), side: THREE.DoubleSide })
+  const panel = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], rotY = 0, rotX = 0) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
+    m.position.set(...pos); m.rotation.set(rotX, rotY, 0)
+    env.add(m)
+  }
+  const room = new THREE.Mesh(new THREE.BoxGeometry(20, 14, 20), basic(0.78, 0.72, 0.63))
   room.position.y = 5
   env.add(room)
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), basic(new THREE.Color(0.62, 0.52, 0.4)))
-  floor.rotation.x = -Math.PI / 2; floor.position.y = -1.9
-  env.add(floor)
-  const softbox = new THREE.Mesh(new THREE.PlaneGeometry(12, 8), basic(new THREE.Color(3.4, 3.2, 2.8)))
-  softbox.rotation.x = Math.PI / 2; softbox.position.y = 11.8
-  env.add(softbox)
-  const bounce = new THREE.Mesh(new THREE.PlaneGeometry(14, 6), basic(new THREE.Color(1.3, 1.0, 0.72)))
-  bounce.position.set(0, 3, -9.8)
-  env.add(bounce)
+  panel(20, 20, basic(0.34, 0.3, 0.25), [0, -1.9, 0], 0, -Math.PI / 2)
+  // Overhead softbox with a dimmer halo around it
+  panel(16, 12, basic(1.5, 1.4, 1.22), [0, 11.85, 0], 0, Math.PI / 2)
+  panel(11, 6, basic(5.0, 4.7, 4.2), [0, 11.8, 0], 0, Math.PI / 2)
+  // Camera side: two tall strip lights with a dark flag between them
+  for (const x of [-6, 6]) panel(1.5, 10, basic(4.2, 3.95, 3.5), [x, 4.5, 9.8], Math.PI)
+  panel(8, 6, basic(0.03, 0.028, 0.025), [0, 1.5, 9.85], Math.PI)
+  // Warm bounce on the left, a black flag on the right, warm card at the back
+  panel(9, 8, basic(1.7, 1.45, 1.1), [-9.8, 4, -2], Math.PI / 2)
+  panel(5, 10, basic(0.04, 0.036, 0.032), [9.8, 4, 4], -Math.PI / 2)
+  panel(1.2, 10, basic(3.4, 3.2, 2.9), [9.8, 4, -4], -Math.PI / 2)
+  panel(14, 5, basic(1.25, 1.08, 0.86), [0, 3, -9.8])
   return env
 }
 
@@ -121,7 +136,40 @@ export type Look = 'studio' | 'neon'
 
 const CHROME_KINDS = new Set(['ridged', 'bubble'])
 
+// Studio ball finishes, keyed by the colours the server's studio mix uses.
+type Finish = 'pearl' | 'gold' | 'chrome' | 'satin' | 'onyx'
+const LUXE_FINISHES: Record<string, Finish> = {
+  '#f1ebdf': 'pearl', '#c8a46a': 'gold', '#dcdde0': 'chrome', '#cdbb98': 'satin', '#24211d': 'onyx',
+}
+
+function luxeBallMaterial(finish: Finish, vertexColors: boolean) {
+  switch (finish) {
+    case 'pearl':
+      // Ivory nacre: soft body, glassy coat and a faint rosé sheen towards the edges.
+      // (Thin-film iridescence was tried: invisible at this size and costly per pixel.)
+      return new THREE.MeshPhysicalMaterial({
+        color: '#f0e6dc', roughness: 0.18, metalness: 0, vertexColors,
+        clearcoat: 1, clearcoatRoughness: 0.05,
+        sheen: 0.35, sheenColor: new THREE.Color('#f6dcd6'), sheenRoughness: 0.5,
+      })
+    case 'gold':
+      return new THREE.MeshPhysicalMaterial({ color: '#e4c287', metalness: 1, roughness: 0.14, vertexColors })
+    case 'chrome':
+      return new THREE.MeshPhysicalMaterial({ color: '#efede9', metalness: 1, roughness: 0.04, vertexColors })
+    case 'satin':
+      // Brushed champagne: a broad, soft highlight.
+      return new THREE.MeshPhysicalMaterial({ color: '#dcc6a2', metalness: 1, roughness: 0.34, vertexColors })
+    case 'onyx':
+      return new THREE.MeshPhysicalMaterial({
+        color: '#121110', metalness: 0, roughness: 0.2, vertexColors,
+        clearcoat: 1, clearcoatRoughness: 0.03,
+      })
+  }
+}
+
 function ballMaterial(hex: string, kind: string, look: Look) {
+  const finish = look === 'studio' ? LUXE_FINISHES[hex.toLowerCase()] : undefined
+  if (finish) return luxeBallMaterial(finish, kind !== 'ball')
   const c = new THREE.Color(hex)
   const hsl = { h: 0, s: 0, l: 0 }
   c.getHSL(hsl)
@@ -261,6 +309,59 @@ function makeGlareTexture() {
   return tex
 }
 
+// Clean display-case glass: a faint brighter band at the top where the pane catches the
+// room, and two soft diagonal streaks. Drawn additively over the finished frame.
+function makeVitrineGlareTexture() {
+  const c = document.createElement('canvas')
+  c.width = 1024; c.height = 512
+  const g = c.getContext('2d')!
+  const top = g.createLinearGradient(0, 0, 0, 512)
+  top.addColorStop(0, 'rgba(255,248,236,0.05)')
+  top.addColorStop(0.22, 'rgba(255,248,236,0)')
+  g.fillStyle = top
+  g.fillRect(0, 0, 1024, 512)
+  g.save()
+  g.translate(512, 256); g.rotate(-0.85); g.translate(-512, -256)
+  for (const [x, w, a] of [[300, 150, 0.014], [470, 24, 0.03], [515, 8, 0.022], [880, 200, 0.01]] as const) {
+    const grad = g.createLinearGradient(x - w, 0, x + w, 0)
+    grad.addColorStop(0, 'rgba(255,250,240,0)')
+    grad.addColorStop(0.5, `rgba(255,250,240,${a})`)
+    grad.addColorStop(1, 'rgba(255,250,240,0)')
+    g.fillStyle = grad
+    g.fillRect(x - w, -600, w * 2, 1800)
+  }
+  g.restore()
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+// Fine vertical reeding for the back panel, as a tangent-space normal map.
+function makeReedNormalTexture() {
+  const c = document.createElement('canvas')
+  c.width = 256; c.height = 4
+  const g = c.getContext('2d')!
+  const img = g.createImageData(256, 4)
+  const flutes = 8
+  for (let x = 0; x < 256; x++) {
+    const t = ((x / 256) * flutes) % 1
+    const nx = -Math.cos(t * Math.PI) * 0.55
+    const nz = Math.sqrt(1 - nx * nx)
+    for (let y = 0; y < 4; y++) {
+      const i = (y * 256 + x) * 4
+      img.data[i] = Math.round((nx * 0.5 + 0.5) * 255)
+      img.data[i + 1] = 128
+      img.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255)
+      img.data[i + 3] = 255
+    }
+  }
+  g.putImageData(img, 0, 0)
+  const tex = new THREE.CanvasTexture(c)
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  return tex
+}
+
 function capsuleBetween(a: [number, number], b: [number, number], r: number, mat: THREE.Material) {
   const dx = b[0] - a[0], dy = b[1] - a[1]
   const len = Math.hypot(dx, dy)
@@ -301,11 +402,15 @@ export class ClawScene {
   private armGeo = makeArmGeometry()
   private composer: EffectComposer
   private bokeh: BokehPass
-  private bloom: UnrealBloomPass
+  private bloom: Pass
   private finish: ShaderPass
   private glass: THREE.Mesh | null = null
   private glare: THREE.Mesh | null = null
   private glareTex = makeGlareTexture()
+  // Studio glass reflection, drawn after post-processing so AO and bloom ignore it.
+  private overlay = new THREE.Scene()
+  private vitrineGlare: THREE.Mesh | null = null
+  private vitrineGlareTex = makeVitrineGlareTexture()
   private glassMat = new THREE.MeshPhysicalMaterial({
     color: '#ffffff', metalness: 0, roughness: 1, roughnessMap: makeSmudgeTexture(),
     transmission: 1, thickness: 0.04, ior: 1.5, envMapIntensity: 0.8,
@@ -333,21 +438,23 @@ export class ClawScene {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    // Neutral keeps the ivory creamy and the gold warm; AgX greyed the walls and ACES
+    // turned them a cold white.
     this.renderer.toneMapping = THREE.NeutralToneMapping
     this.renderer.toneMappingExposure = 1.0
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.VSMShadowMap
 
     const pmrem = new THREE.PMREMGenerator(this.renderer)
-    this.scene.environment = pmrem.fromScene(studio ? warmStudioEnvironment() : lightboxEnvironment(), 0.04).texture
+    this.scene.environment = pmrem.fromScene(studio ? luxeEnvironment() : lightboxEnvironment(), studio ? 0.02 : 0.04).texture
     this.scene.environmentIntensity = studio ? 1.0 : 0.9
-    this.scene.background = new THREE.Color(studio ? '#ece9e3' : '#0c0814')
+    this.scene.background = new THREE.Color(studio ? '#f6f1e7' : '#0c0814')
     pmrem.dispose()
 
     this.scene.add(studio
-      ? new THREE.HemisphereLight('#fff4e2', '#c4a98a', 0.5)
+      ? new THREE.HemisphereLight('#fffaf3', '#c9b9a2', 0.45)
       : new THREE.HemisphereLight('#e2d4ff', '#2c1c40', 0.55))
-    this.sun = new THREE.DirectionalLight(studio ? '#fff0d6' : '#ffffff', studio ? 1.9 : 2.4)
+    this.sun = new THREE.DirectionalLight(studio ? '#fff8ee' : '#ffffff', studio ? 1.8 : 2.4)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(2048, 2048)
     this.sun.shadow.bias = -0.0006
@@ -361,9 +468,11 @@ export class ClawScene {
     this.scene.add(this.lamp, this.magenta, this.cyan, this.box)
 
     if (studio) {
-      this.clawMat = new THREE.MeshStandardMaterial({ color: '#dadad7', metalness: 0.25, roughness: 0.55 })
-      this.darkMetal = new THREE.MeshStandardMaterial({ color: '#b9b9b6', metalness: 0.4, roughness: 0.5 })
-      this.paintMat = new THREE.MeshStandardMaterial({ color: '#ebe4d7', metalness: 0.1, roughness: 0.7 })
+      // Polished champagne brass for the claw and rail, ink lacquer for the carriage and
+      // spring, dark bronze for the cable and hinges.
+      this.clawMat = new THREE.MeshPhysicalMaterial({ color: BRASS, metalness: 1, roughness: 0.2 })
+      this.darkMetal = new THREE.MeshStandardMaterial({ color: '#3a3128', metalness: 0.85, roughness: 0.3 })
+      this.paintMat = new THREE.MeshPhysicalMaterial({ color: INK, metalness: 0, roughness: 0.35, clearcoat: 1, clearcoatRoughness: 0.08 })
     }
 
     const target = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })
@@ -373,8 +482,8 @@ export class ClawScene {
       // that make a pile read like a product photo.
       this.ao = new N8AOPass(this.scene, this.camera, 1, 1)
       Object.assign(this.ao.configuration, {
-        aoRadius: 1.5, distanceFalloff: 0.6, intensity: 4.5,
-        color: new THREE.Color('#2b1d10'), gammaCorrection: false, halfRes: true,
+        aoRadius: 1.3, distanceFalloff: 0.7, intensity: 3.4,
+        color: new THREE.Color('#3b2a18'), gammaCorrection: false, halfRes: true,
       })
       this.composer.addPass(this.ao)
     } else {
@@ -394,11 +503,17 @@ export class ClawScene {
       hidden.forEach(m => { m.visible = true })
     }
     // Only the neon edges and specular glints exceed the threshold, so only they glow.
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.25, 1.3)
-    this.bloom.enabled = !studio
+    // Studio: a whisper of bloom on the brightest specular glints only.
+    this.bloom = studio
+      ? new GlintBloomPass(0.35, 2.2)
+      : new UnrealBloomPass(new THREE.Vector2(1, 1), 0.45, 0.25, 1.3)
     this.composer.addPass(this.bloom)
     this.composer.addPass(new OutputPass())
     this.finish = new ShaderPass(FinishShader)
+    if (studio) {
+      ;(this.finish.uniforms.vignette as THREE.IUniform<number>).value = 0.9
+      ;(this.finish.uniforms.grain as THREE.IUniform<number>).value = 0
+    }
     this.composer.addPass(this.finish)
   }
 
@@ -524,7 +639,7 @@ export class ClawScene {
   // Sponsor logo set into the back wall: a dark recessed plaque with a neon rim, the logo
   // on it slightly over-exposed so its light parts glow like a backlit sign.
   private addLogoPlaque(bw: number, bh: number, d: number) {
-    const w = Math.min(bw * (this.look === 'studio' ? 0.3 : 0.46), 14)
+    const w = Math.min(bw * 0.46, 14)
     const plaque = new THREE.Group()
     plaque.position.set(0, bh * 0.72, -d / 2 + 0.06)
     this.box.add(plaque)
@@ -568,16 +683,86 @@ export class ClawScene {
     img.src = LOGO_URL
   }
 
-  // Warm wall gradient for the studio look: near-white under the light, peach lower down.
+  // Studio sponsor plaque: the logo on an ink enamel plate with an engraved gold hairline,
+  // held in a slim polished-brass bezel and lifted off the reeded wall on two brass pins.
+  private addLuxePlaque(bw: number, bh: number, d: number) {
+    const w = THREE.MathUtils.clamp(bw * 0.27, 4.4, 9.5)
+    const plaque = new THREE.Group()
+    plaque.position.set(0, bh * 0.72, -d / 2 + 0.22)
+    this.box.add(plaque)
+
+    const img = new Image()
+    img.onload = () => {
+      const padX = 0.15, padY = 0.5
+      const c = document.createElement('canvas')
+      c.width = Math.round(img.width * (1 + padX * 2))
+      c.height = Math.round(img.height * (1 + padY * 2))
+      const g = c.getContext('2d')!
+      const enamel = g.createLinearGradient(0, 0, 0, c.height)
+      enamel.addColorStop(0, '#26231f')
+      enamel.addColorStop(1, '#161412')
+      g.fillStyle = enamel
+      g.fillRect(0, 0, c.width, c.height)
+      // Logo, with its pure white warmed to ivory so it sits with the cabinet.
+      const l = document.createElement('canvas')
+      l.width = img.width; l.height = img.height
+      const lg = l.getContext('2d')!
+      lg.drawImage(img, 0, 0)
+      const px = lg.getImageData(0, 0, l.width, l.height)
+      for (let i = 0; i < px.data.length; i += 4) {
+        const r = px.data[i], gg = px.data[i + 1], b = px.data[i + 2]
+        if (r > 200 && gg > 200 && b > 200) { px.data[i] = 246; px.data[i + 1] = 239; px.data[i + 2] = 226 }
+      }
+      lg.putImageData(px, 0, 0)
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(l, img.width * padX, img.height * padY)
+      // Engraved double hairline inset from the edge
+      const inset = c.height * 0.1
+      g.strokeStyle = 'rgba(196, 160, 104, 0.85)'
+      g.lineWidth = Math.max(1.5, c.height * 0.008)
+      g.strokeRect(inset, inset, c.width - inset * 2, c.height - inset * 2)
+      g.strokeStyle = 'rgba(196, 160, 104, 0.35)'
+      g.lineWidth = Math.max(1, c.height * 0.004)
+      const inset2 = inset + c.height * 0.03
+      g.strokeRect(inset2, inset2, c.width - inset2 * 2, c.height - inset2 * 2)
+      const tex = new THREE.CanvasTexture(c)
+      tex.colorSpace = THREE.SRGBColorSpace
+      tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
+
+      const pw = w, ph = w * c.height / c.width
+      const bezel = new THREE.Mesh(new RoundedBoxGeometry(pw + 0.28, ph + 0.28, 0.16, 5, 0.1), this.clawMat)
+      bezel.position.z = -0.02
+      bezel.castShadow = true
+      // The enamel face: textured lacquer with a glassy clear coat over the logo.
+      const face = new THREE.Mesh(
+        new THREE.PlaneGeometry(pw, ph),
+        new THREE.MeshPhysicalMaterial({
+          map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.7,
+          roughness: 0.6, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.35, envMapIntensity: 0.3,
+        }),
+      )
+      face.position.z = 0.065
+      plaque.add(bezel, face)
+      for (const x of [-1, 1]) {
+        const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.3, 16), this.clawMat)
+        pin.rotation.x = Math.PI / 2
+        pin.position.set(x * pw * 0.42, 0, -0.2)
+        plaque.add(pin)
+      }
+    }
+    img.src = LOGO_URL
+  }
+
+  // Wall gradient for the studio look: porcelain under the light, warm sand lower down.
   private warmWallTexture() {
     const c = document.createElement('canvas')
     c.width = 64; c.height = 512
     const g = c.getContext('2d')!
     const grad = g.createLinearGradient(0, 0, 0, 512)
-    grad.addColorStop(0, '#fff7e6')
-    grad.addColorStop(0.35, '#fbe7c8')
-    grad.addColorStop(0.7, '#f3d4ac')
-    grad.addColorStop(1, '#e8c49a')
+    grad.addColorStop(0, '#fffefb')
+    grad.addColorStop(0.4, '#faf6ee')
+    grad.addColorStop(0.75, '#f2ebdf')
+    grad.addColorStop(1, '#e9dfcf')
     g.fillStyle = grad
     g.fillRect(0, 0, 64, 512)
     const tex = new THREE.CanvasTexture(c)
@@ -585,34 +770,45 @@ export class ClawScene {
     return tex
   }
 
-  // Product-shot cabinet: cream frame with a soft inner bevel, warm self-lit walls, a big
-  // ceiling softbox, no glass and no neon.
+  // Luxury display case: porcelain walls with light falling off from a recessed cove, a
+  // reeded back panel, a lacquered ivory surround with a polished brass bezel around the
+  // opening, a slim brass rail and a clean front pane.
   private buildStudioBox() {
     const { bw, bh } = this
     const d = this.depth
     const wallTex = this.warmWallTexture()
-    const wall = (intensity: number) => new THREE.MeshStandardMaterial({
-      color: '#efe2cc', roughness: 0.95, emissive: '#ffffff', emissiveMap: wallTex, emissiveIntensity: intensity,
+    const wall = (intensity: number, extra: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({
+      color: '#ede9e1', roughness: 0.9, emissive: '#ffffff', emissiveMap: wallTex, emissiveIntensity: intensity, ...extra,
     })
     const plane = (w: number, h: number, mat: THREE.Material, pos: [number, number, number], rot: [number, number, number]) => {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat)
       m.position.set(...pos); m.rotation.set(...rot); m.receiveShadow = true
       this.box.add(m)
+      return m
     }
-    plane(bw, bh, wall(0.5), [0, bh / 2, -d / 2], [0, 0, 0])
-    plane(d, bh, wall(0.38), [-bw / 2, bh / 2, 0], [0, Math.PI / 2, 0])
-    plane(d, bh, wall(0.38), [bw / 2, bh / 2, 0], [0, -Math.PI / 2, 0])
-    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#fff3df', roughness: 0.9, emissive: '#fff6e8', emissiveIntensity: 0.55 }), [0, bh, 0], [Math.PI / 2, 0, 0])
-    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#e7d6bc', roughness: 0.95 }), [0, 0, 0], [-Math.PI / 2, 0, 0])
+    const reeds = makeReedNormalTexture()
+    reeds.repeat.set(bw / 1.6, 1)
+    plane(bw, bh, wall(0.42, { normalMap: reeds, normalScale: new THREE.Vector2(0.7, 0.7), roughness: 0.75 }), [0, bh / 2, -d / 2], [0, 0, 0])
+    plane(d, bh, wall(0.34), [-bw / 2, bh / 2, 0], [0, Math.PI / 2, 0])
+    plane(d, bh, wall(0.34), [bw / 2, bh / 2, 0], [0, -Math.PI / 2, 0])
+    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#fbf8f2', roughness: 0.9, emissive: '#fffaf2', emissiveIntensity: 0.5 }), [0, bh, 0], [Math.PI / 2, 0, 0])
+    plane(bw, d, new THREE.MeshStandardMaterial({ color: '#e6d9c3', roughness: 0.95 }), [0, 0, 0], [-Math.PI / 2, 0, 0])
 
-    const softbox = new THREE.Mesh(
-      new THREE.PlaneGeometry(bw * 0.8, d * 0.6),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.15, 1.1, 1.0) }),
+    // Ceiling diffuser and the warm recessed light line along the front of the ceiling.
+    const diffuser = new THREE.Mesh(
+      new THREE.PlaneGeometry(bw * 0.78, d * 0.5),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(1.08, 1.04, 0.97) }),
     )
-    softbox.position.set(0, bh - 0.02, -d * 0.05); softbox.rotation.x = Math.PI / 2
-    this.box.add(softbox)
+    diffuser.position.set(0, bh - 0.02, -d * 0.08); diffuser.rotation.x = Math.PI / 2
+    this.box.add(diffuser)
+    const cove = new THREE.Mesh(
+      new THREE.BoxGeometry(bw - 0.3, 0.06, 0.16),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 1.85, 1.35) }),
+    )
+    cove.position.set(0, bh - 0.04, d / 2 - 0.35)
+    this.box.add(cove)
 
-    // Thick cream frame; the bevel on the opening gives the thin shadow line around it.
+    // Lacquered ivory surround, square-edged; the brass bezel gives the opening its edge.
     const outer = new THREE.Shape()
     const big = Math.max(bw, bh) * 3
     outer.moveTo(-big, -big); outer.lineTo(big, -big); outer.lineTo(big, big); outer.lineTo(-big, big); outer.lineTo(-big, -big)
@@ -620,20 +816,68 @@ export class ClawScene {
     hole.moveTo(-bw / 2, 0); hole.lineTo(-bw / 2, bh); hole.lineTo(bw / 2, bh); hole.lineTo(bw / 2, 0); hole.lineTo(-bw / 2, 0)
     outer.holes.push(hole)
     const frame = new THREE.Mesh(
-      new THREE.ExtrudeGeometry(outer, { depth: FRAME_DEPTH, bevelEnabled: true, bevelThickness: 0.25, bevelSize: 0.22, bevelSegments: 4, curveSegments: 1 }),
-      new THREE.MeshStandardMaterial({ color: '#efe7d8', roughness: 0.85, metalness: 0, emissive: '#efe7d8', emissiveIntensity: 0.32 }),
+      new THREE.ExtrudeGeometry(outer, { depth: FRAME_DEPTH, bevelEnabled: false, curveSegments: 1 }),
+      new THREE.MeshPhysicalMaterial({
+        color: '#f6f1e7', roughness: 0.5, metalness: 0, clearcoat: 0.6, clearcoatRoughness: 0.3,
+        emissive: '#f8f3ea', emissiveIntensity: 0.46,
+      }),
     )
     frame.position.z = d / 2
     frame.receiveShadow = true
     this.box.add(frame)
+
+    // Brass bezel: a rounded rectangular ring proud of the surround, inner edge flush with the opening.
+    const t = 0.16
+    const ring = new THREE.Shape()
+    ring.moveTo(-bw / 2 - t, -t); ring.lineTo(bw / 2 + t, -t); ring.lineTo(bw / 2 + t, bh + t); ring.lineTo(-bw / 2 - t, bh + t); ring.lineTo(-bw / 2 - t, -t)
+    const ringHole = new THREE.Path()
+    const e = 0.05
+    ringHole.moveTo(-bw / 2 + e, e); ringHole.lineTo(-bw / 2 + e, bh - e); ringHole.lineTo(bw / 2 - e, bh - e); ringHole.lineTo(bw / 2 - e, e); ringHole.lineTo(-bw / 2 + e, e)
+    ring.holes.push(ringHole)
+    const bezel = new THREE.Mesh(
+      new THREE.ExtrudeGeometry(ring, { depth: 0.04, bevelEnabled: true, bevelThickness: 0.05, bevelSize: 0.04, bevelSegments: 4, curveSegments: 1 }),
+      this.clawMat,
+    )
+    bezel.position.z = d / 2 + FRAME_DEPTH
+    this.box.add(bezel)
+    // A second, finer brass line set back inside the reveal.
+    const fillet = new THREE.Shape()
+    const f = 0.06
+    fillet.moveTo(-bw / 2, 0); fillet.lineTo(bw / 2, 0); fillet.lineTo(bw / 2, bh); fillet.lineTo(-bw / 2, bh); fillet.lineTo(-bw / 2, 0)
+    const filletHole = new THREE.Path()
+    filletHole.moveTo(-bw / 2 + f, f); filletHole.lineTo(-bw / 2 + f, bh - f); filletHole.lineTo(bw / 2 - f, bh - f); filletHole.lineTo(bw / 2 - f, f); filletHole.lineTo(-bw / 2 + f, f)
+    fillet.holes.push(filletHole)
+    const line = new THREE.Mesh(new THREE.ExtrudeGeometry(fillet, { depth: 0.04, bevelEnabled: false, curveSegments: 1 }), this.clawMat)
+    line.position.z = d / 2 + 0.02
+    this.box.add(line)
+
     this.glass = null
     this.glare = null
 
-    this.addLogoPlaque(bw, bh, d)
+    // Front pane: no geometry in the 3D passes (it would confuse AO), just its reflection
+    // drawn over the finished image.
+    if (this.vitrineGlare) this.vitrineGlare.geometry.dispose()
+    this.overlay.clear()
+    this.vitrineGlare = new THREE.Mesh(
+      new THREE.PlaneGeometry(bw, bh),
+      new THREE.MeshBasicMaterial({
+        map: this.vitrineGlareTex, transparent: true, depthTest: false, depthWrite: false,
+        blending: THREE.AdditiveBlending, toneMapped: false,
+      }),
+    )
+    this.vitrineGlare.position.set(0, bh / 2, d / 2 + FRAME_DEPTH * 0.5)
+    this.overlay.add(this.vitrineGlare)
 
-    const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.18, 0.36, 3, 0.07), this.paintMat)
+    this.addLuxePlaque(bw, bh, d)
+
+    const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.14, 0.3, 3, 0.06), this.clawMat)
     rail.position.set(0, bh - 0.5, this.clawZ()); rail.castShadow = true
     this.box.add(rail)
+    for (const x of [-1, 1]) {
+      const bracket = new THREE.Mesh(new RoundedBoxGeometry(0.16, 0.5, 0.3, 3, 0.05), this.clawMat)
+      bracket.position.set(x * (bw / 2 - 0.15), bh - 0.3, this.clawZ())
+      this.box.add(bracket)
+    }
 
     // One broad light from straight above, slightly towards the glass: soft top-down shading.
     this.sun.position.set(bw * 0.05, bh * 3, d * 0.9)
@@ -643,8 +887,10 @@ export class ClawScene {
     cam.left = -ext; cam.right = ext; cam.top = ext; cam.bottom = -ext
     cam.near = 1; cam.far = bh * 5 + d * 4
     cam.updateProjectionMatrix()
-    this.lamp.position.set(0, bh * 0.55, -d * 0.2)
-    this.lamp.intensity = 1.6 * bh
+    // Low fill from behind the pile: lifts the back of the case without a hot glint on the brass.
+    this.lamp.color.set('#ffeedb')
+    this.lamp.position.set(0, bh * 0.45, -d * 0.3)
+    this.lamp.intensity = 0.8 * bh
   }
 
   private buildBox() {
@@ -824,12 +1070,23 @@ export class ClawScene {
     carriage.castShadow = true
     root.add(carriage)
     // Light strip in the player's colour
+    const studio = this.look === 'studio'
+    // Studio: a slim jewel-tone light line, lit just past white so it reads as a gem glow.
+    const jewel = new THREE.Color(PLAYER_COLORS[slot])
     const led = new THREE.Mesh(
-      new RoundedBoxGeometry(0.9, 0.1, 0.04, 2, 0.02),
-      new THREE.MeshBasicMaterial({ color: PLAYER_COLORS[slot] }),
+      new RoundedBoxGeometry(studio ? 0.7 : 0.9, studio ? 0.06 : 0.1, 0.04, 2, 0.02),
+      new THREE.MeshBasicMaterial({ color: studio ? jewel.clone().multiplyScalar(2.6) : jewel }),
     )
     led.position.set(0, -0.05, 0.46)
     root.add(led)
+    if (studio) {
+      // Brass caps on the carriage ends
+      for (const x of [-0.66, 0.66]) {
+        const cap = new THREE.Mesh(new RoundedBoxGeometry(0.08, 0.54, 0.94, 2, 0.03), this.clawMat)
+        cap.position.x = x
+        root.add(cap)
+      }
+    }
 
     const cableGeo = new THREE.CylinderGeometry(0.05, 0.05, 1, 8)
     cableGeo.translate(0, -0.5, 0)
@@ -847,9 +1104,22 @@ export class ClawScene {
     const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 2.4, 12), this.clawMat)
     rod.position.y = 1.25
     head.add(collar, rod)
-    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), this.look === 'studio' ? 0.82 : 0.45)
-    const springMat = new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 })
-    const ringGeo = new THREE.TorusGeometry(0.34, 0.16, 14, 32)
+    if (studio) {
+      // Jewel ring under the collar: the player's colour as a lit gemstone band.
+      const band = new THREE.Mesh(
+        new THREE.TorusGeometry(0.5, 0.06, 12, 48),
+        new THREE.MeshStandardMaterial({ color: jewel, emissive: jewel, emissiveIntensity: 2.4, roughness: 0.2 }),
+      )
+      band.rotation.x = Math.PI / 2
+      band.position.y = 2.36
+      head.add(band)
+    }
+    const springColor = new THREE.Color(PLAYER_COLORS[slot]).lerp(new THREE.Color('#ffffff'), 0.45)
+    // Studio: a slimmer satin-brass coil, a shade deeper than the polished parts.
+    const springMat = studio
+      ? new THREE.MeshPhysicalMaterial({ color: '#b8965c', metalness: 1, roughness: 0.32 })
+      : new THREE.MeshPhysicalMaterial({ color: springColor, roughness: 0.6, clearcoat: 0.2, clearcoatRoughness: 0.5 })
+    const ringGeo = new THREE.TorusGeometry(0.34, studio ? 0.08 : 0.16, 12, 32)
     for (let i = 0; i < 8; i++) {
       const ring = new THREE.Mesh(ringGeo, springMat)
       ring.rotation.x = Math.PI / 2
@@ -1077,6 +1347,7 @@ export class ClawScene {
     this.quality--
     if (this.quality === 1) {
       this.bokeh.enabled = false
+      if (this.look === 'studio') this.bloom.enabled = false
       // Transmission costs a second scene render; a faint transparent pane looks close enough.
       this.glassMat.transmission = 0
       this.glassMat.transparent = true
@@ -1127,6 +1398,11 @@ export class ClawScene {
     ;(this.finish.uniforms.time as THREE.IUniform<number>).value = this.time
     if (this.quality > 0) this.composer.render(dt)
     else this.renderer.render(this.scene, this.camera)
+    if (this.vitrineGlare) {
+      this.renderer.autoClear = false
+      this.renderer.render(this.overlay, this.camera)
+      this.renderer.autoClear = true
+    }
     this.adaptQuality(dt)
 
     if (this.onFrame) {

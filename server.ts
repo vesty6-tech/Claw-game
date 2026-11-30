@@ -49,10 +49,11 @@ const BOTTOM_HOLD = 0.6
 const PRIZE_COUNT = 300
 const GRAB_SUCCESS = 0.6
 
+// Jewel tones: rubis, saphir, émeraude.
 export const PLAYER_COLORS: Record<Slot, string> = {
-  1: '#e74c3c',
-  2: '#3498db',
-  3: '#2ecc71',
+  1: '#A8343A',
+  2: '#2C5491',
+  3: '#2B7457',
 }
 
 const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }
@@ -61,11 +62,15 @@ const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }
 
 // Weighted ball mixes; the screen can pick one with /game?theme=<name>.
 const THEMES: Record<string, [color: string, kind: BallKind, weight: number][]> = {
-  // Product-shot mix: satin silver, cream and pale yellow.
+  // Jewellery-window mix; the screen maps each colour to a finish (pearl, polished gold,
+  // mirror chrome, brushed champagne, black onyx).
   studio: [
-    ['#b4b8be', 'ball', 55],
-    ['#ede8dc', 'ball', 30],
-    ['#ecdca0', 'ball', 15],
+    ['#f1ebdf', 'ball', 36], // pearl
+    ['#c8a46a', 'ball', 24], // polished gold
+    ['#dcdde0', 'ball', 20], // mirror chrome
+    ['#cdbb98', 'ball', 10], // brushed champagne
+    ['#24211d', 'ball', 6], // black onyx
+    ['#c8a46a', 'fluted', 4], // fluted gold
   ],
   neon: [
     ['#e5342b', 'ball', 22], // red
