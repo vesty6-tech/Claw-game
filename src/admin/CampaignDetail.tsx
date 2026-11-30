@@ -194,7 +194,7 @@ function Dashboard({ c }: { c: Campaign }) {
           )}
           <div className="kpis">
             <Kpi label="Inscrits" value={fmtInt(t.players)} />
-            <Kpi label="Opt-in offres" value={fmtPct(t.optInRate)} sub={`${fmtInt(t.optIns)} contacts marketing`} />
+            <Kpi label="Opt-in offres" value={fmtPct(t.optInRate)} sub={`${fmtInt(t.optIns)} contact${t.optIns > 1 ? "s" : ""} marketing`} />
             <Kpi label="Parties" value={fmtInt(t.plays)} sub={t.uniquePlayers ? `${(t.plays / t.uniquePlayers).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} par joueur` : undefined} />
             <Kpi label="Joueurs uniques" value={fmtInt(t.uniquePlayers)} sub={t.players ? `${fmtPct(t.uniquePlayers / t.players)} des inscrits` : undefined} />
             <Kpi label="Prises" value={fmtInt(t.grabs)} sub={t.plays ? `balles remontées · ${(t.grabs / t.plays).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} par partie` : 'balles remontées'} />

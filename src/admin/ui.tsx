@@ -116,8 +116,8 @@ export function Confirm({ title, body, confirmLabel, danger, onConfirm, onCancel
         <h2 id="dlg-t">{title}</h2>
         <p>{body}</p>
         <div className="acts">
-          <button className="btn ghost" onClick={onCancel}>Annuler</button>
-          <button ref={ref} className={`btn ${danger ? 'danger' : 'primary'}`} onClick={onConfirm} disabled={busy}>{confirmLabel}</button>
+          <button type="button" className="btn ghost" onClick={onCancel}>Annuler</button>
+          <button type="button" ref={ref} className={`btn ${danger ? 'danger' : 'primary'}`} onClick={onConfirm} disabled={busy}>{confirmLabel}</button>
         </div>
       </div>
     </div>

@@ -297,6 +297,8 @@ export const CSS = `
 .sticky-actions { position: sticky; bottom: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px;
   margin-top: 16px; padding: 12px max(16px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-bottom)); background: rgba(246,241,231,.94);
   backdrop-filter: blur(6px); border-top: 1px solid var(--line); }
+/* keep focused / scrolled-to controls clear of the sticky save bar */
+html:has(.adm .sticky-actions) { scroll-padding-bottom: 90px; }
 .sticky-actions .grow { flex: 1; }
 .sticky-actions .dirty { font-size: 12.5px; color: var(--muted-ink); }
 
