@@ -4,6 +4,9 @@ import { useEffect, useState } from 'react'
 
 export type CampaignState = 'draft' | 'upcoming' | 'live' | 'ended' | 'archived' | 'unknown'
 
+/** Which game a campaign runs: the claw (« pince ») or Éclats. Missing = claw (older servers). */
+export type GameType = 'claw' | 'slice'
+
 export interface CampaignInfo {
   slug: string
   name: string
@@ -11,6 +14,7 @@ export interface CampaignInfo {
   startsAt: string
   endsAt: string
   state: CampaignState
+  gameType?: GameType
 }
 
 export interface PublicCampaign extends CampaignInfo {
