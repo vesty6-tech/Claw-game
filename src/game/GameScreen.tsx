@@ -2,17 +2,21 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { io, Socket } from 'socket.io-client'
 import QRCode from 'qrcode'
 import { ClawScene, type Look, PLAYER_COLORS, PlayerView, PrizeView, TimerAnchor } from './scene/ClawScene'
+import { closedCopy, slugFromPath, type CampaignInfo } from './campaign'
 
 const params = new URLSearchParams(window.location.search)
-const THEME = params.get('theme') ?? 'studio'
+// Ball mix: the campaign's own, unless the URL forces one (?theme=neon).
+const THEME = params.get('theme')
 const LOOK: Look = THEME === 'neon' ? 'neon' : 'studio'
+// /game/<slug>; the legacy /game lets the server pick the default campaign.
+const SLUG = slugFromPath('game')
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
 const RING_R = 28
 const RING_C = 2 * Math.PI * RING_R
 
 interface GameState { players: PlayerView[]; playerCount: number; queueLength: number }
-interface WinEvent { prize: PrizeView; score: number; slot: 1 | 2 | 3; name?: string }
+interface WinEvent { prize: PrizeView; score: number; slot: 1 | 2 | 3; name?: string; gift?: { name: string } | null }
 interface Chip { slot: number; score: number; name: string }
 
 const INK = '#1C1A17'
@@ -94,6 +98,12 @@ const LUXE_CSS = `
   .luxe .toast-title { font: italic 500 clamp(34px, 3.2vw, 60px)/1 var(--serif); letter-spacing: -0.01em; margin: 12px 0 14px; }
   .luxe .toast-name { font: 600 clamp(18px, 1.5vw, 28px)/1.1 var(--serif); }
   .luxe .toast-meta { color: var(--muted); font-size: clamp(11px, 0.8vw, 14px); margin-top: 6px; }
+  .luxe .toast-gift { font: 500 clamp(26px, 2.3vw, 44px)/1.08 var(--serif); letter-spacing: -0.005em; margin-top: 14px; max-width: 18ch; margin-inline: auto; }
+  .luxe .toast.miss { min-width: clamp(220px, 19vw, 360px); padding-bottom: clamp(14px, 1.3vw, 24px); }
+  .luxe .toast.miss .toast-title { font-size: clamp(28px, 2.5vw, 46px); margin: 10px 0 12px; }
+  .luxe .state-title { font: 600 clamp(20px, 1.75vw, 34px)/1.08 var(--serif); margin: clamp(12px, 1vw, 18px) auto 0; letter-spacing: -0.005em; max-width: 16ch; }
+  .luxe .state-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); display: block; white-space: nowrap; }
+  .luxe .state-card { min-width: clamp(200px, 17vw, 320px); max-width: clamp(240px, 22vw, 400px); }
   .luxe .pearl {
     width: clamp(22px, 1.8vw, 32px); aspect-ratio: 1; border-radius: 50%; margin: 14px auto 0;
     box-shadow: 0 6px 14px -6px rgba(60,45,25,0.5);
@@ -145,15 +155,18 @@ export default function GameScreen() {
   const [win, setWin] = useState<WinEvent | null>(null)
   const [chips, setChips] = useState<Chip[]>([])
   const [queue, setQueue] = useState(0)
+  const [campaign, setCampaign] = useState<CampaignInfo | null>(null)
+  const playSlug = campaign?.slug
 
   useEffect(() => {
+    if (!playSlug) return
     const origin = import.meta.env.DEV
       ? `${window.location.protocol}//${window.location.hostname}:3000`
       : window.location.origin
-    QRCode.toDataURL(`${origin}/controller`, {
+    QRCode.toDataURL(`${origin}/play/${playSlug}`, {
       width: 420, margin: 0, color: { dark: INK, light: LOOK === 'studio' ? '#FBF8F2' : '#ffffff' },
     }).then(setQr)
-  }, [])
+  }, [playSlug])
 
   useEffect(() => {
     const scene = new ClawScene(glRef.current!, new URLSearchParams(window.location.search).get('brand') ?? '', LOOK)
@@ -181,12 +194,11 @@ export default function GameScreen() {
     scene.start()
 
     let chipKey = ''
-    // Always send the theme so a screen opened earlier with another one does not leave
-    // its balls in this cabinet.
     const socket: Socket = io(SOCKET_URL, {
       transports: ['websocket', 'polling'],
-      query: { type: 'screen', theme: THEME },
+      query: { type: 'screen', campaign: SLUG ?? '', ...(THEME ? { theme: THEME } : {}) },
     })
+    socket.on('campaign', (c: CampaignInfo) => setCampaign(c))
     socket.on('prizes', (list: PrizeView[]) => scene.setPrizes(list))
     socket.on('state', (s: GameState) => {
       scene.setPlayers(s.players)
@@ -198,7 +210,7 @@ export default function GameScreen() {
     socket.on('win', (ev: WinEvent) => {
       setWin(ev)
       clearTimeout(winTimer)
-      winTimer = setTimeout(() => setWin(null), 2800)
+      winTimer = setTimeout(() => setWin(null), ev.gift ? 4200 : 2200)
     })
 
     return () => {
@@ -210,6 +222,9 @@ export default function GameScreen() {
   }, [])
 
   const edge = 'clamp(16px, 2.6vw, 40px)'
+  // Until the server answers, keep the corner empty rather than flash a QR code.
+  const live = campaign?.state === 'live'
+  const closed = campaign && !live ? closedCopy(campaign) : null
 
   if (LOOK === 'studio') return (
     <div className="luxe" style={{ position: 'fixed', inset: 0, background: '#F6F1E7', overflow: 'hidden' }}>
@@ -250,28 +265,48 @@ export default function GameScreen() {
         </div>
       )}
 
-      <div className="qr-card">
-        <div className="label">Scannez pour jouer</div>
-        {qr && <img className="qr-img" src={qr} alt="QR code pour jouer" />}
-        <div className="qr-title">Tentez votre <em>chance</em></div>
-        <div className="qr-sub">Jusqu'à 3 joueurs · sans application</div>
-      </div>
+      {live && (
+        <div className="qr-card">
+          <div className="label">Scannez pour jouer</div>
+          {qr && <img className="qr-img" src={qr} alt="QR code pour jouer" />}
+          <div className="qr-title">Tentez votre <em>chance</em></div>
+          <div className="qr-sub">Jusqu'à 3 joueurs · sans application</div>
+        </div>
+      )}
 
-      {win && (
+      {closed && (
+        <div key={campaign!.state} className="qr-card state-card">
+          <div className="label">{closed.eyebrow}</div>
+          <div className="state-title">{closed.title} <em>{closed.em}</em></div>
+          <div className="rule" style={{ margin: 'clamp(12px, 1vw, 18px) auto 0', width: '40%' }} />
+          <div className="qr-sub" style={{ marginTop: 10 }}>{campaign!.clientName || closed.sub}</div>
+        </div>
+      )}
+
+      {win && (win.gift ? (
         <div key={`${win.slot}-${win.score}`} className="toast">
-          <div className="label">Prix remporté</div>
+          <div className="label">Cadeau remporté</div>
           <div className="toast-title">Félicitations</div>
           <div className="rule" />
+          <div className="toast-gift">{win.gift.name}</div>
           <div className="pearl" style={{ background: prizeSwatch(win.prize?.color) }} />
           <div className="toast-name" style={{ marginTop: 12 }}>
             <span className="gem" style={{ display: 'inline-block', background: PLAYER_COLORS[win.slot], marginRight: 10, verticalAlign: '0.15em' }} />
             {win.name ?? `Joueur ${win.slot}`}
           </div>
-          <div className="toast-meta">
-            <span className="num">{win.score}</span> balle{win.score > 1 ? 's' : ''} attrapée{win.score > 1 ? 's' : ''}
-          </div>
         </div>
-      )}
+      ) : (
+        <div key={`${win.slot}-${win.score}`} className="toast miss">
+          <div className="label">Balle attrapée</div>
+          <div className="toast-title">Pas de chance</div>
+          <div className="rule" />
+          <div className="toast-name" style={{ marginTop: 12 }}>
+            <span className="gem" style={{ display: 'inline-block', background: PLAYER_COLORS[win.slot], marginRight: 10, verticalAlign: '0.15em' }} />
+            {win.name ?? `Joueur ${win.slot}`}
+          </div>
+          <div className="toast-meta">cette fois — retentez votre chance !</div>
+        </div>
+      ))}
     </div>
   )
 
@@ -338,7 +373,13 @@ export default function GameScreen() {
       )}
 
       {/* Neon style: QR sitting on the ball pile, with speech bubbles beside it */}
-      {LOOK === 'neon' && <div className="qr-stack" style={{
+      {LOOK === 'neon' && closed && (
+        <div style={{ ...bubble, position: 'absolute', left: '50%', bottom: 'clamp(40px, 13vh, 140px)', transform: 'translateX(-50%)', fontSize: 'clamp(14px, 1.3vw, 22px)', padding: '14px 26px' }}>
+          {closed.title} {closed.em}
+        </div>
+      )}
+
+      {LOOK === 'neon' && live && <div className="qr-stack" style={{
         position: 'absolute', left: '50%', bottom: 'clamp(40px, 13vh, 140px)', transform: 'translateX(-50%)',
         display: 'flex', alignItems: 'flex-end', gap: 'clamp(8px, 1.2vw, 18px)', pointerEvents: 'none',
       }}>
@@ -371,8 +412,10 @@ export default function GameScreen() {
             background: `radial-gradient(circle at 32% 28%, #fff 0%, ${win.prize?.color ?? '#ccc'} 42%, rgba(0,0,0,0.25) 115%)`,
           }} />
           <div>
-            <div style={{ fontWeight: 800, fontSize: 20, letterSpacing: '-0.02em' }}>{win.name ?? `Joueur ${win.slot}`} gagne !</div>
-            <div style={{ color: MUTED, fontSize: 13 }}><span className="num">{win.score}</span> balle{win.score > 1 ? 's' : ''} attrapée{win.score > 1 ? 's' : ''}</div>
+            <div style={{ fontWeight: 800, fontSize: 20, letterSpacing: '-0.02em' }}>
+              {win.gift ? `${win.name ?? `Joueur ${win.slot}`} gagne : ${win.gift.name}` : `${win.name ?? `Joueur ${win.slot}`} : pas de chance`}
+            </div>
+            <div style={{ color: MUTED, fontSize: 13 }}>{win.gift ? 'Félicitations !' : 'Retentez votre chance !'}</div>
           </div>
           <span style={{ width: 10, height: 10, borderRadius: '50%', background: PLAYER_COLORS[win.slot], marginLeft: 4 }} />
         </div>

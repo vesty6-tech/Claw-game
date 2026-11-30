@@ -7,13 +7,16 @@
     "dev": "concurrently \"vite --port=3000 --host=0.0.0.0\" \"tsx server.ts\"",
     "build": "vite build",
     "start": "tsx server.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test test/*.test.ts"
   },
   "dependencies": {
+    "@electric-sql/pglite": "^0.6.1",
     "@vitejs/plugin-react": "^5.0.4",
     "concurrently": "^10.0.7",
     "express": "^4.21.2",
     "n8ao": "^2.0.2",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
@@ -26,6 +29,7 @@
   "devDependencies": {
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
