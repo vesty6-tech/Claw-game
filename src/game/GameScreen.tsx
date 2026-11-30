@@ -8,15 +8,114 @@ const THEME = params.get('theme') ?? 'studio'
 const LOOK: Look = THEME === 'neon' ? 'neon' : 'studio'
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
-const RING_R = 26
+const RING_R = 28
 const RING_C = 2 * Math.PI * RING_R
 
 interface GameState { players: PlayerView[]; playerCount: number; queueLength: number }
 interface WinEvent { prize: PrizeView; score: number; slot: 1 | 2 | 3; name?: string }
 interface Chip { slot: number; score: number; name: string }
 
-const INK = '#1d1a16'
-const MUTED = '#82776a'
+const INK = '#1C1A17'
+const MUTED = '#857A6B'
+const GOLD = '#B08D57'
+const RUBIS = '#A8343A'
+const SERIF = '"Cormorant Garamond", "Cormorant", Garamond, "Times New Roman", serif'
+
+// "Luxe clair" tokens and the studio overlay components.
+const LUXE_CSS = `
+  .luxe {
+    --ivory: #F6F1E7; --porcelain: #FBF8F2; --sand: #E9DFCC;
+    --gold: #B08D57; --gold-deep: #8A6A3A;
+    --gold-sheen: linear-gradient(135deg, #D9C08C 0%, #B08D57 45%, #8A6A3A 100%);
+    --ink: #1C1A17; --muted: #857A6B; --hairline: rgba(28,26,23,0.12);
+    --serif: ${SERIF};
+    --shadow: 0 1px 2px rgba(60,45,25,0.08), 0 12px 32px -12px rgba(60,45,25,0.28);
+    font-family: 'Inter Tight', system-ui, sans-serif; color: var(--ink);
+  }
+  .luxe .label {
+    font: 600 clamp(9px, 0.68vw, 12px)/1 'Inter Tight', system-ui, sans-serif;
+    letter-spacing: 0.26em; text-transform: uppercase; color: var(--gold-deep);
+  }
+  .luxe .pill {
+    background: var(--porcelain); border: 1px solid rgba(176,141,87,0.55);
+    border-radius: 999px; box-shadow: var(--shadow);
+  }
+  .luxe .chip {
+    display: flex; align-items: center; gap: clamp(8px, 0.8vw, 14px);
+    padding: clamp(6px, 0.55vw, 10px) clamp(8px, 0.7vw, 12px) clamp(6px, 0.55vw, 10px) clamp(12px, 1vw, 18px);
+    animation: luxeIn .5s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .luxe .chip-name {
+    font: 600 clamp(17px, 1.45vw, 28px)/1 var(--serif); letter-spacing: -0.005em;
+    max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .luxe .chip-score {
+    min-width: 2.1em; text-align: center; padding: 0.38em 0.7em; border-radius: 999px;
+    background: var(--ink); color: var(--porcelain);
+    font: 600 clamp(11px, 0.85vw, 15px)/1 'Inter Tight', system-ui, sans-serif;
+  }
+  .luxe .gem {
+    width: clamp(8px, 0.62vw, 11px); aspect-ratio: 1; border-radius: 50%; flex: none;
+    box-shadow: inset 0 -1px 2px rgba(0,0,0,0.35), inset 0 1px 1px rgba(255,255,255,0.45), 0 0 0 2px var(--porcelain), 0 0 0 3px rgba(176,141,87,0.6);
+  }
+  .luxe .timer {
+    position: absolute; left: 0; top: 0; opacity: 0; transition: opacity .4s ease-out; pointer-events: none;
+    width: clamp(54px, 4.6vw, 84px); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 35%, #FFFDF9, var(--porcelain) 60%, #F3ECDF);
+    box-shadow: var(--shadow), 0 0 0 1px rgba(176,141,87,0.35);
+  }
+  .luxe .timer-num { font: 500 clamp(20px, 1.9vw, 34px)/1 var(--serif); transition: color .4s; }
+  .luxe .qr-card {
+    position: absolute; pointer-events: none; text-align: center;
+    right: clamp(20px, 3.4vw, 64px); bottom: clamp(20px, 4.6vh, 64px);
+    background: var(--porcelain); padding: clamp(14px, 1.3vw, 26px) clamp(14px, 1.3vw, 26px) clamp(12px, 1.1vw, 22px);
+    box-shadow: 0 2px 4px rgba(60,45,25,0.08), 0 30px 60px -24px rgba(60,45,25,0.45);
+    animation: luxeIn .8s .2s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .luxe .qr-card::before {
+    content: ''; position: absolute; inset: clamp(5px, 0.45vw, 8px); border: 1px solid var(--gold); pointer-events: none;
+  }
+  .luxe .qr-card::after {
+    content: ''; position: absolute; inset: clamp(8px, 0.7vw, 12px); border: 1px solid rgba(176,141,87,0.35); pointer-events: none;
+  }
+  .luxe .qr-img { width: clamp(118px, 10.5vw, 210px); aspect-ratio: 1; display: block; margin: clamp(6px, 0.5vw, 10px) auto 0; }
+  .luxe .qr-title { font: 600 clamp(18px, 1.5vw, 30px)/1.05 var(--serif); margin-top: clamp(10px, 0.9vw, 16px); letter-spacing: -0.005em; }
+  .luxe .qr-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); }
+  .luxe .qr-sub { font: 400 clamp(10px, 0.72vw, 13px)/1.4 'Inter Tight', system-ui, sans-serif; color: var(--muted); margin-top: 6px; }
+  .luxe .rule { height: 1px; background: linear-gradient(90deg, transparent, var(--gold), transparent); }
+  .luxe .toast {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    background: var(--porcelain); text-align: center; min-width: clamp(260px, 24vw, 440px);
+    padding: clamp(18px, 1.8vw, 32px) clamp(28px, 2.8vw, 52px) clamp(16px, 1.5vw, 28px);
+    box-shadow: 0 2px 4px rgba(60,45,25,0.08), 0 40px 80px -30px rgba(60,45,25,0.5);
+    animation: toastIn .6s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .luxe .toast::before { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(176,141,87,0.6); pointer-events: none; }
+  .luxe .toast-title { font: italic 500 clamp(34px, 3.2vw, 60px)/1 var(--serif); letter-spacing: -0.01em; margin: 12px 0 14px; }
+  .luxe .toast-name { font: 600 clamp(18px, 1.5vw, 28px)/1.1 var(--serif); }
+  .luxe .toast-meta { color: var(--muted); font-size: clamp(11px, 0.8vw, 14px); margin-top: 6px; }
+  .luxe .pearl {
+    width: clamp(22px, 1.8vw, 32px); aspect-ratio: 1; border-radius: 50%; margin: 14px auto 0;
+    box-shadow: 0 6px 14px -6px rgba(60,45,25,0.5);
+  }
+  /* Last, so it wins over the font shorthands above. */
+  .luxe .num { font-variant-numeric: tabular-nums lining-nums; }
+  @keyframes luxeIn { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, calc(-50% + 12px)) scale(.98) } to { opacity: 1; transform: translate(-50%, -50%) } }
+`
+
+// Swatch for the win card, matching the ball finishes.
+function prizeSwatch(color?: string) {
+  switch (color?.toLowerCase()) {
+    case '#c8a46a': return 'radial-gradient(circle at 35% 28%, #FFF4D8 0%, #E4C287 30%, #A8844A 70%, #5E4626 100%)'
+    case '#dcdde0': return 'radial-gradient(circle at 35% 28%, #FFFFFF 0%, #E6E6E4 28%, #8E8E8C 62%, #3A3A38 100%)'
+    case '#cdbb98': return 'radial-gradient(circle at 35% 28%, #F6EBD6 0%, #D8C3A0 40%, #9C8564 100%)'
+    case '#24211d': return 'radial-gradient(circle at 35% 28%, #77716A 0%, #24211D 32%, #0B0A09 100%)'
+    case '#f1ebdf': return 'radial-gradient(circle at 35% 28%, #FFFFFF 0%, #F3EADC 35%, #E6D6CF 62%, #BBA98F 100%)'
+    default: return `radial-gradient(circle at 32% 28%, #fff 0%, ${color ?? '#ccc'} 42%, rgba(0,0,0,0.25) 115%)`
+  }
+}
+
 const glass: CSSProperties = {
   background: 'rgba(255, 252, 247, 0.55)',
   backdropFilter: 'blur(18px) saturate(160%)',
@@ -35,6 +134,7 @@ const bubble: CSSProperties = {
 }
 
 function urgency(t: number) {
+  if (LOOK === 'studio') return t > 5 ? GOLD : RUBIS
   return t > 10 ? '#25a55a' : t > 5 ? '#e8951c' : '#e0392b'
 }
 
@@ -51,7 +151,7 @@ export default function GameScreen() {
       ? `${window.location.protocol}//${window.location.hostname}:3000`
       : window.location.origin
     QRCode.toDataURL(`${origin}/controller`, {
-      width: 320, margin: 0, color: { dark: INK, light: '#ffffff' },
+      width: 420, margin: 0, color: { dark: INK, light: LOOK === 'studio' ? '#FBF8F2' : '#ffffff' },
     }).then(setQr)
   }, [])
 
@@ -111,8 +211,72 @@ export default function GameScreen() {
 
   const edge = 'clamp(16px, 2.6vw, 40px)'
 
+  if (LOOK === 'studio') return (
+    <div className="luxe" style={{ position: 'fixed', inset: 0, background: '#F6F1E7', overflow: 'hidden' }}>
+      <style>{LUXE_CSS}</style>
+      <canvas ref={glRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }} />
+
+      {[1, 2, 3].map(slot => (
+        <div key={slot} ref={el => { timerRefs.current[slot] = el }} className="timer">
+          <svg viewBox="0 0 64 64" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
+            <circle cx="32" cy="32" r={RING_R} fill="none" stroke="rgba(176,141,87,0.16)" strokeWidth="2" />
+            <circle
+              data-ring cx="32" cy="32" r={RING_R} fill="none" strokeWidth="2" strokeLinecap="round"
+              strokeDasharray={RING_C} style={{ transition: 'stroke-dashoffset 1s linear, stroke .4s' }}
+            />
+          </svg>
+          <span data-num className="num timer-num" />
+          <span className="gem" style={{ position: 'absolute', top: '6%', right: '6%', background: PLAYER_COLORS[slot] }} />
+        </div>
+      ))}
+
+      <div style={{ position: 'absolute', top: edge, left: edge, display: 'flex', gap: 'clamp(8px, 0.8vw, 14px)', flexWrap: 'wrap', maxWidth: '70vw' }}>
+        {chips.map(c => (
+          <div key={c.slot} className="pill chip">
+            <span className="gem" style={{ background: PLAYER_COLORS[c.slot] }} />
+            <span className="chip-name">{c.name}</span>
+            <span className="num chip-score">{c.score}</span>
+          </div>
+        ))}
+      </div>
+
+      {queue > 0 && (
+        <div className="pill" style={{
+          position: 'absolute', top: edge, right: edge, display: 'flex', alignItems: 'baseline', gap: 10,
+          padding: 'clamp(8px, 0.7vw, 13px) clamp(14px, 1.2vw, 22px)', animation: 'luxeIn .5s ease-out both',
+        }}>
+          <span className="num" style={{ font: `600 clamp(18px, 1.4vw, 26px)/1 ${SERIF}` }}>{queue}</span>
+          <span className="label">en attente</span>
+        </div>
+      )}
+
+      <div className="qr-card">
+        <div className="label">Scannez pour jouer</div>
+        {qr && <img className="qr-img" src={qr} alt="QR code pour jouer" />}
+        <div className="qr-title">Tentez votre <em>chance</em></div>
+        <div className="qr-sub">Jusqu'à 3 joueurs · sans application</div>
+      </div>
+
+      {win && (
+        <div key={`${win.slot}-${win.score}`} className="toast">
+          <div className="label">Prix remporté</div>
+          <div className="toast-title">Félicitations</div>
+          <div className="rule" />
+          <div className="pearl" style={{ background: prizeSwatch(win.prize?.color) }} />
+          <div className="toast-name" style={{ marginTop: 12 }}>
+            <span className="gem" style={{ display: 'inline-block', background: PLAYER_COLORS[win.slot], marginRight: 10, verticalAlign: '0.15em' }} />
+            {win.name ?? `Joueur ${win.slot}`}
+          </div>
+          <div className="toast-meta">
+            <span className="num">{win.score}</span> balle{win.score > 1 ? 's' : ''} attrapée{win.score > 1 ? 's' : ''}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
   return (
-    <div style={{ position: 'fixed', inset: 0, background: LOOK === 'studio' ? '#ece9e3' : '#0c0814', overflow: 'hidden', color: INK }}>
+    <div style={{ position: 'fixed', inset: 0, background: '#0c0814', overflow: 'hidden', color: INK }}>
       <style>{`
         @keyframes pop { 0% { opacity: 0; transform: translate(-50%, -12px) scale(.94) } 60% { transform: translate(-50%, 2px) scale(1.02) } 100% { opacity: 1; transform: translate(-50%, 0) scale(1) } }
         @keyframes pulse { 0%, 100% { opacity: .35; transform: scale(.8) } 50% { opacity: 1; transform: scale(1) } }
@@ -170,19 +334,6 @@ export default function GameScreen() {
           fontSize: 'clamp(12px, 1vw, 15px)', fontWeight: 600,
         }}>
           <span className="num">{queue}</span> <span style={{ color: MUTED, fontWeight: 500 }}>en attente</span>
-        </div>
-      )}
-
-      {LOOK === 'studio' && (
-        // Product-shot style: just a small QR sticker on the glass, bottom right.
-        <div style={{
-          position: 'absolute', right: 'clamp(28px, 9vw, 150px)', bottom: 'clamp(28px, 11vh, 120px)',
-          background: '#fff', borderRadius: 6, padding: 'clamp(5px, 0.5vw, 8px)',
-          boxShadow: '0 6px 18px rgba(80, 55, 25, 0.22), 0 1px 2px rgba(80, 55, 25, 0.2)',
-          display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, pointerEvents: 'none',
-        }}>
-          {qr && <img src={qr} alt="QR code pour jouer" style={{ width: 'clamp(64px, 6.5vw, 116px)', height: 'clamp(64px, 6.5vw, 116px)', display: 'block' }} />}
-          <span style={{ fontSize: 'clamp(7px, 0.6vw, 10px)', letterSpacing: '0.18em', fontWeight: 700, color: MUTED }}>JOUER</span>
         </div>
       )}
 
