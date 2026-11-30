@@ -484,8 +484,11 @@ export class ClawScene {
   private lamp: THREE.PointLight
   private magenta: THREE.PointLight
   private cyan: THREE.PointLight
-  // Dense enough for clean silhouettes on a 4K panel.
-  private ballGeo = new THREE.SphereGeometry(1, 64, 48)
+  // Dense enough for clean silhouettes on a 4K panel; the lower tiers swap in a lighter
+  // sphere that is still smooth at 1080p.
+  private ballGeoHigh = new THREE.SphereGeometry(1, 64, 48)
+  private ballGeoLow = new THREE.SphereGeometry(1, 48, 36)
+  private ballGeo = this.ballGeoHigh
   private depth = 12
   private lights = new Float32Array(BALL_CAP).fill(1)
   private frame = 0
@@ -1517,6 +1520,11 @@ export class ClawScene {
       if (this.sceneAO) {
         this.sceneAO.aoEnabled = q >= 1
         this.sceneAO.samples = q >= 2 ? 4 : 2
+      }
+      const geo = q >= 2 ? this.ballGeoHigh : this.ballGeoLow
+      if (geo !== this.ballGeo) {
+        for (const m of this.ballMeshes) if (m.geometry === this.ballGeo) m.geometry = geo
+        this.ballGeo = geo
       }
       if (this.ao) {
         Object.assign(this.ao.configuration, q >= 2
