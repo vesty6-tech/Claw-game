@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useCallback, type CSSProperties, type ReactNode, type PointerEvent } from 'react'
 import { io, Socket } from 'socket.io-client'
-import Signup, { type Auth, PLATE_CSS, SponsorPlate } from './Signup'
+import Signup, { type Auth, PLATE_CSS, SponsorPlate, StateCard } from './Signup'
 import { vibrate, requestTap } from './haptics'
+import { slugFromPath, useCampaign, type CampaignInfo, type CampaignState, type PublicCampaign } from './campaign'
 
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
@@ -14,7 +15,10 @@ const PLAYER_COLORS: Record<number, string> = { 1: '#A8343A', 2: '#2C5491', 3: '
 const JEWEL_NAMES: Record<number, string> = { 1: 'Rubis', 2: 'Saphir', 3: 'Émeraude' }
 
 type Phase = 'idle' | 'descending' | 'ascending'
-type Screen = 'connecting' | 'waiting' | 'playing' | 'timeup'
+type Screen = 'connecting' | 'waiting' | 'playing' | 'timeup' | 'limit'
+interface Gift { name: string; description: string }
+interface Result { gift: Gift | null; claimCode: string | null; color: string }
+interface WonGift { name: string; claimCode: string }
 
 const CSS = PLATE_CSS + `
 .ctl { position: fixed; inset: 0; overflow: hidden; background: var(--paper); color: var(--ink);
@@ -124,6 +128,9 @@ const CSS = PLATE_CSS + `
   border: 1px solid rgba(176,141,87,.55); color: var(--gold-ink); background: rgba(255,253,248,.7);
   transition: background-color .3s ease-out, color .3s ease-out, border-color .3s ease-out; }
 .status.live { background: var(--accent); border-color: var(--accent); color: #FBF8F2; }
+.code { display: inline-block; padding: 9px 14px 9px 18px; border-radius: 4px; background: var(--ink); color: var(--porcelain);
+  font: 600 22px/1 var(--font-ui); letter-spacing: .3em; box-shadow: inset 0 0 0 1px rgba(217,192,140,.55), 0 8px 16px -10px rgba(28,26,23,.6);
+  user-select: text; -webkit-user-select: text; }
 .key { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 8px; margin-right: 10px; border-radius: 6px;
   font: 600 12px/1 var(--font-ui); color: var(--ink); background: #FFFEFB; border: 1px solid rgba(28,26,23,.16);
   box-shadow: 0 1px 0 rgba(28,26,23,.08); }
@@ -147,29 +154,65 @@ const CSS = PLATE_CSS + `
 @media (prefers-reduced-motion: reduce) { .shell, .fade { animation: none; } }
 `
 
-const STORE_KEY = 'claw.player'
+// One sign-up per campaign: the token is stored under the campaign's slug.
+const LEGACY_KEY = 'claw.player'
+const authKey = (slug: string) => `claw.player.${slug}`
+const winsKey = (slug: string) => `claw.wins.${slug}`
 
-function readAuth(): Auth | null {
-  try {
-    const v = JSON.parse(localStorage.getItem(STORE_KEY) ?? 'null')
-    return v && typeof v.token === 'string' && typeof v.firstName === 'string' ? v : null
-  } catch { return null }
+function readJson<T>(key: string): T | null {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null') } catch { return null }
 }
-function writeAuth(a: Auth | null) {
+function writeJson(key: string, v: unknown) {
   try {
-    if (a) localStorage.setItem(STORE_KEY, JSON.stringify(a))
-    else localStorage.removeItem(STORE_KEY)
+    if (v == null) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify(v))
   } catch { /* private mode: the player signs up again next visit */ }
 }
 
-// Sign-up comes first; the pad only connects once the server has issued a token.
-export default function Controller() {
-  const [auth, setAuth] = useState<Auth | null>(readAuth)
-  if (!auth) return <Signup onDone={a => { writeAuth(a); setAuth(a) }} />
-  return <Pad auth={auth} onSignOut={() => { writeAuth(null); setAuth(null) }} />
+function readAuth(slug: string): Auth | null {
+  // Phones signed up before campaigns existed were imported into digital-bike with their token.
+  const v = readJson<Auth>(authKey(slug)) ?? (slug === 'digital-bike' ? readJson<Auth>(LEGACY_KEY) : null)
+  return v && typeof v.token === 'string' && typeof v.firstName === 'string' ? v : null
 }
 
-function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
+function readWins(slug: string): WonGift[] {
+  const v = readJson<WonGift[]>(winsKey(slug))
+  return Array.isArray(v) ? v.filter(w => w && typeof w.name === 'string' && typeof w.claimCode === 'string') : []
+}
+
+// /play/<slug> (or the legacy /controller): campaign first, then sign-up, then the pad.
+export default function Controller() {
+  const { load, reload, setState } = useCampaign(slugFromPath('play'))
+  const campaign = load.status === 'ok' ? load.campaign : null
+  const slug = campaign?.slug ?? null
+  const [authBySlug, setAuthBySlug] = useState<Record<string, Auth | null>>({})
+
+  if (load.status === 'loading') return <StateCard kind="loading" />
+  if (load.status === 'error') return <StateCard kind="error" retry={reload} />
+  if (!campaign || !slug) return <StateCard kind="missing" />
+  if (campaign.state !== 'live') return <StateCard kind="closed" campaign={campaign} />
+
+  const auth = slug in authBySlug ? authBySlug[slug] : readAuth(slug)
+  const save = (a: Auth | null) => {
+    writeJson(authKey(slug), a)
+    if (!a && slug === 'digital-bike') writeJson(LEGACY_KEY, null)
+    setAuthBySlug(m => ({ ...m, [slug]: a }))
+  }
+  if (!auth) return <Signup campaign={campaign} onDone={save} />
+  return <Pad auth={auth} campaign={campaign} onSignOut={() => save(null)} onCampaign={setState} />
+}
+
+interface PadProps {
+  auth: Auth
+  campaign: PublicCampaign
+  onSignOut: () => void
+  onCampaign: (state: CampaignState) => void
+}
+
+function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
+  const slug = campaign.slug
+  const onCampaignRef = useRef(onCampaign)
+  onCampaignRef.current = onCampaign
   const signOutRef = useRef(onSignOut)
   signOutRef.current = onSignOut
   const socketRef = useRef<Socket | null>(null)
@@ -182,7 +225,9 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
   const [timeLeft, setTimeLeft] = useState(TURN_DURATION)
   const [queuePosition, setQueuePosition] = useState(1)
   const [queueTotal, setQueueTotal] = useState(1)
-  const [winColor, setWinColor] = useState<string | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const [wins, setWins] = useState<WonGift[]>(() => readWins(slug))
+  const ballColorRef = useRef('#ccc')
   const [help, setHelp] = useState(false)
   const [haptics, setHaptics] = useState(true)
   const hapticsRef = useRef(true)
@@ -196,11 +241,13 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
   }, [])
 
   useEffect(() => {
-    const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'], query: { type: 'controller', token: auth.token } })
+    const socket = io(SOCKET_URL, { transports: ['websocket', 'polling'], query: { type: 'controller', campaign: slug, token: auth.token } })
     socketRef.current = socket
+    let resultTimer: ReturnType<typeof setTimeout> | undefined
 
     socket.on('auth_required', () => signOutRef.current())
-    socket.on('disconnect', () => { setScreen('connecting'); setSlot(null); slotRef.current = null })
+    // A phone refused for the daily limit is disconnected by the server: keep its message up.
+    socket.on('disconnect', () => { setScreen(s => (s === 'limit' ? s : 'connecting')); setSlot(null); slotRef.current = null })
     socket.on('assigned', ({ slot: s }: { slot: number; color: string }) => {
       setSlot(s); slotRef.current = s
       setPhase('idle'); setTimeLeft(TURN_DURATION); setScreen('playing')
@@ -215,14 +262,31 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
       if (!me) return
       setPhase(me.phase); setScore(me.score); setTimeLeft(me.timeLeft)
     })
-    socket.on('win', (ev: { prize: { color: string }; slot: number }) => {
-      if (ev.slot !== slotRef.current) return
-      setWinColor(ev.prize?.color || '#ccc')
-      buzz([150, 80, 150])
-      setTimeout(() => setWinColor(null), 2400)
+    // The campaign closed (end time, or archived from the back office): the parent shows the card.
+    socket.on('campaign', (c: CampaignInfo) => { if (c.state !== 'live') onCampaignRef.current(c.state) })
+    socket.on('limit_reached', () => { setScreen('limit'); setSlot(null); slotRef.current = null })
+    // The room's `win` comes first and carries the ball; `result` is ours alone and carries the gift.
+    socket.on('win', (ev: { prize?: { color: string }; slot: number }) => {
+      if (ev.slot === slotRef.current) ballColorRef.current = ev.prize?.color || '#ccc'
     })
-    return () => { socket.disconnect() }
-  }, [buzz, auth.token])
+    socket.on('result', (r: { gift: Gift | null; claimCode: string | null }) => {
+      setResult({ gift: r.gift, claimCode: r.claimCode, color: ballColorRef.current })
+      if (r.gift && r.claimCode) {
+        buzz([150, 80, 150, 80, 260])
+        const won = { name: r.gift.name, claimCode: r.claimCode }
+        setWins(list => {
+          const next = [...list.filter(w => w.claimCode !== won.claimCode), won]
+          writeJson(winsKey(slug), next)
+          return next
+        })
+      } else {
+        buzz(90)
+      }
+      clearTimeout(resultTimer)
+      resultTimer = setTimeout(() => setResult(null), r.gift ? 9000 : 2400)
+    })
+    return () => { clearTimeout(resultTimer); socket.disconnect() }
+  }, [buzz, auth.token, slug])
 
   const sendMove = useCallback((dir: 'left' | 'right' | 'stop') => {
     socketRef.current?.emit('move', { dir })
@@ -258,14 +322,14 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
       <div className="shell">
         <div className="top">
           <span className="who"><span className="gem" aria-hidden="true" /><b>{auth.firstName}</b></span>
-          <SponsorPlate height={26} padX={9} padY={6} />
+          <SponsorPlate client={campaign.clientName} height={26} padX={9} padY={6} />
         </div>
 
         <div className="screen" aria-live="polite">
           <ScreenContent
             screen={screen} phase={phase} score={score} timeLeft={timeLeft} urgency={urgency}
             accent={accent} jewel={slot ? JEWEL_NAMES[slot] : ''} queuePosition={queuePosition} queueTotal={queueTotal}
-            help={help} winColor={winColor}
+            help={help} result={result} wins={wins}
           />
         </div>
 
@@ -315,34 +379,70 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
 interface ScreenProps {
   screen: Screen; phase: Phase; score: number; timeLeft: number; urgency: string
   accent: string; jewel: string; queuePosition: number; queueTotal: number
-  help: boolean; winColor: string | null
+  help: boolean; result: Result | null; wins: WonGift[]
 }
 
+const ballStyle = (color: string, size: number): CSSProperties => ({
+  width: size, height: size, borderRadius: '50%', margin: '0 auto',
+  background: `radial-gradient(circle at 33% 27%, rgba(255,255,255,.85), rgba(255,255,255,0) 46%), radial-gradient(circle at 66% 78%, rgba(0,0,0,.3), rgba(0,0,0,0) 62%), ${color}`,
+  boxShadow: '0 0 0 4px #FBF8F2, 0 0 0 5px #B08D57, 0 18px 28px -14px rgba(60,45,25,.55)',
+})
+
 function ScreenContent(p: ScreenProps) {
-  if (p.winColor) {
+  if (p.result?.gift) {
     return (
-      <div key="win" style={{ animation: 'flash .5s cubic-bezier(.2,.7,.2,1) both' }}>
-        <div style={{
-          width: 84, height: 84, borderRadius: '50%', margin: '0 auto 22px',
-          background: `radial-gradient(circle at 33% 27%, rgba(255,255,255,.85), rgba(255,255,255,0) 46%), radial-gradient(circle at 66% 78%, rgba(0,0,0,.3), rgba(0,0,0,0) 62%), ${p.winColor}`,
-          boxShadow: '0 0 0 4px #FBF8F2, 0 0 0 5px #B08D57, 0 18px 28px -14px rgba(60,45,25,.55)',
-        }} />
-        <div className="serif" style={{ fontSize: 50, lineHeight: 1, fontStyle: 'italic' }}>Gagné !</div>
+      <div key="win" style={{ animation: 'flash .5s cubic-bezier(.2,.7,.2,1) both', width: '100%' }}>
+        <div style={{ ...ballStyle(p.result.color, 46), marginBottom: 14 }} />
+        <div className="serif" style={{ fontSize: 44, lineHeight: 1, fontStyle: 'italic' }}>Gagné !</div>
+        <div className="serif" style={{ fontSize: 24, lineHeight: 1.1, marginTop: 8, overflowWrap: 'anywhere' }}>{p.result.gift.name}</div>
+        <div className="rule" style={{ margin: '12px auto' }} />
+        {p.result.claimCode && <div className="code num" aria-label={`Code ${p.result.claimCode.split('').join(' ')}`}>{p.result.claimCode}</div>}
+        <div className="sub" style={{ fontSize: 13, marginTop: 9 }}>Présentez ce code au stand</div>
+      </div>
+    )
+  }
+  if (p.result) {
+    return (
+      <div key="miss" style={{ animation: 'flash .5s cubic-bezier(.2,.7,.2,1) both' }}>
+        <div style={{ ...ballStyle(p.result.color, 64), marginBottom: 20 }} />
+        <div className="serif" style={{ fontSize: 40, lineHeight: 1, fontStyle: 'italic' }}>Pas de chance</div>
         <div className="rule" />
-        <div className="k">Balle attrapée</div>
+        <div className="k">Cette fois · retente ta chance</div>
       </div>
     )
   }
 
   if (p.help) {
     return (
-      <div key="help" className="fade" style={{ display: 'grid', gap: 14, fontSize: 15, justifyItems: 'start' }}>
+      <div key="help" className="fade" style={{ display: 'grid', gap: p.wins.length ? 10 : 14, fontSize: 15, justifyItems: 'start' }}>
         <div className="k" style={{ justifySelf: 'center' }}>Comment jouer</div>
         <div className="serif" style={{ fontSize: 28, lineHeight: 1, justifySelf: 'center', marginBottom: 4 }}>La pince</div>
         <div><span className="key">◀ ▶</span>déplacer la pince</div>
         <div><span className="key">A</span>descendre et attraper</div>
         <div className="sub" style={{ justifySelf: 'center', marginTop: 2 }}>{TURN_DURATION} s par tour · 3 joueurs max</div>
+        {p.wins.length > 0 && (
+          <div style={{ justifySelf: 'stretch', borderTop: '1px solid rgba(176,141,87,.35)', paddingTop: 9, display: 'grid', gap: 5 }}>
+            <div className="k" style={{ textAlign: 'center' }}>Mes gains · à présenter au stand</div>
+            {p.wins.slice(-3).map(w => (
+              <div key={w.claimCode} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13.5 }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
+                <b className="num" style={{ letterSpacing: '.14em' }}>{w.claimCode}</b>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="k" style={{ justifySelf: 'center', marginTop: 2 }}>B pour fermer</div>
+      </div>
+    )
+  }
+
+  if (p.screen === 'limit') {
+    return (
+      <div key="limit" className="fade">
+        <div className="k">Limite du jour</div>
+        <div className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: '14px 0 0' }}>À <em>demain</em> !</div>
+        <div className="rule" />
+        <div className="sub">Tu as joué toutes tes parties pour aujourd'hui.</div>
       </div>
     )
   }

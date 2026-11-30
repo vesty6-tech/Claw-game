@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import { closedCopy, type CampaignInfo, type PublicCampaign } from './campaign'
 
 export interface Auth { token: string; firstName: string }
 
@@ -8,6 +9,8 @@ export const PLATE_CSS = `
 .plate { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 3px;
   background: var(--ink); box-shadow: inset 0 0 0 1px rgba(217,192,140,.45), 0 6px 16px -10px rgba(28,26,23,.6); }
 .plate img { display: block; height: 100%; width: auto; }
+.plate .plate-txt { font: 600 10px/1 var(--font-ui); letter-spacing: .24em; text-indent: .24em; text-transform: uppercase;
+  color: #E9DFCC; white-space: nowrap; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
 `
 
 const CSS = PLATE_CSS + `
@@ -71,6 +74,16 @@ const CSS = PLATE_CSS + `
 .su button.go:disabled { opacity: .55; cursor: default; }
 .su .note { margin: 16px 0 0; text-align: center; font-size: 12.5px; color: var(--muted-ink); }
 
+.su .gifts { margin: -8px 0 24px; padding: 12px 6px 13px; text-align: center;
+  border-top: 1px solid rgba(176,141,87,.32); border-bottom: 1px solid rgba(176,141,87,.32); }
+.su .gifts .lbl { margin: 0 0 7px; }
+.su .gifts p { margin: 0; font: italic 500 18px/1.3 var(--font-display); color: var(--ink); }
+.su .gifts i { font-style: normal; color: var(--gold); padding: 0 6px; }
+.su .state-sub { margin: 0; text-align: center; color: var(--muted-ink); font-size: 15px; line-height: 1.45; }
+.su .spin { width: 40px; height: 40px; margin: 22px auto 6px; border-radius: 50%;
+  border: 1.5px solid rgba(28,26,23,.10); border-top-color: var(--gold); animation: su-spin 1.2s linear infinite; }
+@keyframes su-spin { to { transform: rotate(360deg) } }
+
 @media (prefers-reduced-motion: reduce) { .su-wrap { animation: none; } }
 `
 
@@ -82,16 +95,59 @@ function Check() {
   )
 }
 
-// Digital Bike logo on its ink plate; the page must include PLATE_CSS.
-export function SponsorPlate({ height = 40, padX = 14, padY = 9 }: { height?: number; padX?: number; padY?: number }) {
+const isDigitalBike = (client?: string) => !client || /digital\s*bike/i.test(client)
+
+// Client signature on its ink plate: the Digital Bike logo, or the client's name in brass
+// capitals for other clients. The page must include PLATE_CSS.
+export function SponsorPlate({ client, height = 40, padX = 14, padY = 9 }: { client?: string; height?: number; padX?: number; padY?: number }) {
   return (
     <span className="plate" style={{ height, padding: `${padY}px ${padX}px` }}>
-      <img src="/brand/logo.png" alt="Digital Bike" />
+      {isDigitalBike(client)
+        ? <img src="/brand/logo.png" alt="Digital Bike" />
+        : <span className="plate-txt">{client}</span>}
     </span>
   )
 }
 
-export default function Signup({ onDone }: { onDone: (auth: Auth) => void }) {
+type CardKind = { kind: 'loading' } | { kind: 'missing' } | { kind: 'error'; retry: () => void } | { kind: 'closed'; campaign: CampaignInfo }
+
+/** Same card as the sign-up form, for a campaign that cannot take players (or is loading). */
+export function StateCard(p: CardKind) {
+  const c = p.kind === 'closed' ? p.campaign : null
+  const copy = p.kind === 'closed' ? closedCopy(p.campaign) : closedCopy(null)
+  return (
+    <div className="su">
+      <style>{CSS}</style>
+      <div className="su-wrap">
+        <div className="su-card" aria-live="polite">
+          {p.kind === 'loading' ? (
+            <>
+              <div className="eyebrow">Claw</div>
+              <div className="spin" aria-hidden="true" />
+              <p className="state-sub">Chargement du jeu…</p>
+            </>
+          ) : p.kind === 'error' ? (
+            <>
+              <div className="eyebrow">Connexion</div>
+              <h1>Réseau <em>indisponible</em></h1>
+              <p className="state-sub">Impossible de joindre le jeu. Vérifie ta connexion.</p>
+              <button className="go" type="button" onClick={p.retry}>Réessayer</button>
+            </>
+          ) : (
+            <>
+              <div className="eyebrow">{c?.clientName || copy.eyebrow}</div>
+              <h1 style={{ fontSize: 38, lineHeight: 1.05 }}>{copy.title} <em>{copy.em}</em></h1>
+              <p className="state-sub" style={{ marginTop: 14 }}>{copy.sub}</p>
+            </>
+          )}
+        </div>
+        {c && <SponsorPlate client={c.clientName} />}
+      </div>
+    </div>
+  )
+}
+
+export default function Signup({ campaign, onDone }: { campaign: PublicCampaign; onDone: (auth: Auth) => void }) {
   const [firstName, setFirstName] = useState('')
   const [email, setEmail] = useState('')
   const [acceptTerms, setAcceptTerms] = useState(false)
@@ -104,7 +160,7 @@ export default function Signup({ onDone }: { onDone: (auth: Auth) => void }) {
     if (!acceptTerms) { setError("Tu dois accepter les conditions d'utilisation pour jouer."); return }
     setError(''); setSending(true)
     try {
-      const res = await fetch('/api/register', {
+      const res = await fetch(`/api/campaigns/${encodeURIComponent(campaign.slug)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ firstName, email, acceptTerms, marketingOptIn }),
@@ -124,9 +180,16 @@ export default function Signup({ onDone }: { onDone: (auth: Auth) => void }) {
       <style>{CSS}</style>
       <div className="su-wrap">
         <form className="su-card" onSubmit={submit} noValidate>
-          <div className="eyebrow">Digital Bike · Claw</div>
+          <div className="eyebrow">{campaign.clientName || 'Claw'}</div>
           <h1>Prêt à <em>jouer</em> ?</h1>
-          <p className="lead">Inscris-toi pour prendre la pince.</p>
+          <p className="lead">{campaign.name ? <>{campaign.name}<br /></> : null}Inscris-toi pour prendre la pince.</p>
+
+          {campaign.prizes.length > 0 && (
+            <div className="gifts">
+              <span className="lbl">À gagner</span>
+              <p>{campaign.prizes.map((g, i) => <span key={g.id}>{i > 0 && <i aria-hidden="true">·</i>}{g.name}</span>)}</p>
+            </div>
+          )}
 
           <label className="field">
             <span className="lbl">Prénom</span>
@@ -159,7 +222,7 @@ export default function Signup({ onDone }: { onDone: (auth: Auth) => void }) {
           <p className="note">Ton prénom s'affichera sur l'écran du jeu.</p>
         </form>
 
-        <SponsorPlate />
+        <SponsorPlate client={campaign.clientName} />
       </div>
     </div>
   )
