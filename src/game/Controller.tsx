@@ -1,99 +1,150 @@
 import { useEffect, useRef, useState, useCallback, type CSSProperties, type ReactNode, type PointerEvent } from 'react'
 import { io, Socket } from 'socket.io-client'
-import Signup, { type Auth } from './Signup'
+import Signup, { type Auth, PLATE_CSS, SponsorPlate } from './Signup'
 import { vibrate, requestTap } from './haptics'
 
 const SOCKET_URL = import.meta.env.DEV ? 'http://localhost:3001' : window.location.origin
 const TURN_DURATION = 25
 const RING_R = 44
 const RING_C = 2 * Math.PI * RING_R
-const DEFAULT_ACCENT = '#b48cff'
+const DEFAULT_ACCENT = '#1C1A17' // onyx, before a slot is assigned
 
-const PLAYER_COLORS: Record<number, string> = { 1: '#e74c3c', 2: '#3498db', 3: '#2ecc71' }
+// Jewel tones: 1 rubis, 2 saphir, 3 émeraude.
+const PLAYER_COLORS: Record<number, string> = { 1: '#A8343A', 2: '#2C5491', 3: '#2B7457' }
+const JEWEL_NAMES: Record<number, string> = { 1: 'Rubis', 2: 'Saphir', 3: 'Émeraude' }
 
 type Phase = 'idle' | 'descending' | 'ascending'
 type Screen = 'connecting' | 'waiting' | 'playing' | 'timeup'
 
-const CSS = `
-.ctl { position: fixed; inset: 0; overflow: hidden; background: #0c0814; color: #fff;
-  font-family: 'Inter Tight', system-ui, sans-serif; user-select: none; -webkit-user-select: none;
+const CSS = PLATE_CSS + `
+.ctl { position: fixed; inset: 0; overflow: hidden; background: var(--paper); color: var(--ink);
+  font-family: var(--font-ui); user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   touch-action: none; -webkit-tap-highlight-color: transparent;
   display: flex; align-items: center; justify-content: center;
-  padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)); }
+  padding: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
 .ctl * { box-sizing: border-box; }
-.blob { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .8; animation: drift 16s ease-in-out infinite alternate; }
-@keyframes drift { to { transform: translate(40px, -50px) scale(1.2) } }
 
+/* The body: a porcelain object with a brass inlay line. */
 .shell { position: relative; width: min(430px, 100%); height: min(880px, 100%);
-  border-radius: 36px 36px 96px 36px; padding: 20px 20px 26px;
+  border-radius: 34px; padding: 20px 18px 20px;
   display: flex; flex-direction: column; gap: 16px;
-  background: linear-gradient(155deg, rgba(255,255,255,.22), rgba(255,255,255,.06) 55%, rgba(255,255,255,.12));
-  backdrop-filter: blur(28px) saturate(180%); -webkit-backdrop-filter: blur(28px) saturate(180%);
-  border: 1px solid rgba(255,255,255,.38);
-  box-shadow: 0 40px 90px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.55), inset 0 -1px 0 rgba(255,255,255,.12); }
-.shell::before { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(118deg, transparent 28%, rgba(255,255,255,.13) 36%, transparent 44%, transparent 70%, rgba(255,255,255,.06) 76%, transparent 82%); }
+  background: linear-gradient(180deg, #FDFBF7 0%, #F8F3EA 55%, #F2EBDF 100%);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.95), 0 2px 4px rgba(60,45,25,.05), 0 34px 60px -30px rgba(60,45,25,.38);
+  animation: ctl-rise .6s cubic-bezier(.2,.7,.2,1) both; }
+.shell::before { content: ''; position: absolute; inset: 7px; border-radius: 28px; pointer-events: none;
+  border: 1px solid rgba(176,141,87,.30); }
+@keyframes ctl-rise { from { opacity: 0; transform: translateY(8px) } }
 
-.top { display: flex; align-items: center; justify-content: space-between; padding: 0 6px;
-  font-size: 10px; letter-spacing: .28em; font-weight: 700; color: rgba(255,255,255,.55); }
-.led { width: 8px; height: 8px; border-radius: 50%; margin-right: 8px; display: inline-block; vertical-align: middle; }
+.top { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 2px 8px 0; min-height: 30px; }
+.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who b { font: italic 500 21px/1.1 var(--font-display); letter-spacing: -.005em; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* A cabochon in the player's jewel colour, set in brass. */
+.gem { flex: 0 0 auto; width: 10px; height: 10px; border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, rgba(255,255,255,.75), rgba(255,255,255,0) 52%),
+              radial-gradient(circle at 64% 76%, rgba(0,0,0,.32), rgba(0,0,0,0) 62%), var(--accent);
+  box-shadow: 0 0 0 1.5px #FBF8F2, 0 0 0 2.5px var(--gold); transition: background-color .4s ease-out; }
+
+/* The display: a warm ivory dial with a faint guilloché and a brass bezel. */
 .screen { position: relative; flex: 1 1 auto; min-height: 220px; width: 100%;
-  border-radius: 24px; padding: 16px; overflow: hidden;
-  background: radial-gradient(120% 90% at 50% 0%, rgba(60,30,110,.55), rgba(8,5,16,.75));
-  border: 1px solid rgba(255,255,255,.2);
-  box-shadow: inset 0 2px 18px rgba(0,0,0,.65), 0 0 0 7px rgba(255,255,255,.05), 0 0 36px var(--glow);
+  border-radius: 22px; padding: 16px; overflow: hidden; isolation: isolate;
+  background: radial-gradient(120% 80% at 50% 0%, #FFFDF8 0%, #F5EFE3 60%, #EFE6D6 100%);
+  border: 1px solid rgba(176,141,87,.6);
+  box-shadow: inset 0 1px 3px rgba(60,45,25,.10), 0 0 0 5px #FBF8F2, 0 0 0 6px var(--hairline);
   display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.screen::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
-  background: linear-gradient(160deg, rgba(255,255,255,.14), transparent 38%); }
+.screen::before { content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: repeating-radial-gradient(circle at 50% 52%, rgba(176,141,87,.05) 0 1px, rgba(176,141,87,0) 1px 6px); }
 
 .controls { flex: 0 0 auto; height: 190px; display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
-.pills { display: flex; justify-content: flex-start; gap: 18px; padding: 4px 0 10px 22px; }
+.pills { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 6px 2px; }
 
-.glass-btn { position: relative; border: 1px solid rgba(255,255,255,.4); color: #fff; font-family: inherit;
-  background: linear-gradient(160deg, rgba(255,255,255,.28), rgba(255,255,255,.07));
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-  box-shadow: 0 10px 24px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6), inset 0 -2px 6px rgba(0,0,0,.18);
-  transition: transform .08s, box-shadow .12s, background .12s, opacity .2s; touch-action: none; cursor: pointer; }
-.glass-btn.down { transform: scale(.93); }
-.glass-btn:disabled { opacity: .35; cursor: default; }
+.btn { position: relative; border: 0; padding: 0; color: var(--ink); font-family: inherit; cursor: pointer; touch-action: none;
+  transition: transform .15s ease-out, box-shadow .2s ease-out, background-color .2s ease-out, opacity .25s ease-out, filter .25s ease-out; }
+.btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 3px; }
+.btn:disabled { cursor: default; }
 
+/* D-pad: one porcelain cross (an SVG, so the outline is clean where the arms meet). */
 .dpad { position: relative; width: 156px; height: 156px; justify-self: center; }
-.dpad .bar { position: absolute; border-radius: 16px; pointer-events: none;
-  background: linear-gradient(160deg, rgba(255,255,255,.24), rgba(255,255,255,.06));
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255,255,255,.35);
-  box-shadow: 0 12px 28px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.5); }
-.dpad .arm { position: absolute; width: 52px; height: 52px; border: 0; background: transparent; color: rgba(255,255,255,.9);
-  display: grid; place-items: center; border-radius: 14px; transition: background .1s, transform .08s; touch-action: none; }
-.dpad .arm.down { background: var(--accent-soft); transform: scale(.94); }
-.dpad .arm:disabled { color: rgba(255,255,255,.25); }
+.dpad .cross { position: absolute; inset: 0; pointer-events: none; overflow: visible;
+  filter: drop-shadow(0 2px 2px rgba(60,45,25,.08)) drop-shadow(0 12px 14px rgba(60,45,25,.16)); }
+.dpad .arm { position: absolute; width: 52px; height: 52px; border: 0; background: transparent; color: var(--ink);
+  display: grid; place-items: center; border-radius: 12px; touch-action: none; cursor: pointer;
+  transition: background-color .15s ease-out, color .15s ease-out, transform .15s ease-out; }
+.dpad .arm.down { background: rgba(176,141,87,.24); box-shadow: inset 0 2px 6px rgba(60,45,25,.2); color: var(--gold-deep); transform: scale(.94); }
+.dpad .arm:disabled { color: rgba(28,26,23,.22); cursor: default; }
+.dpad .arm:focus-visible { outline: 2px solid var(--gold); outline-offset: -4px; }
 .dpad .hub { position: absolute; left: 52px; top: 52px; width: 52px; height: 52px; display: grid; place-items: center; pointer-events: none; }
+.dpad .hub i { width: 16px; height: 16px; border-radius: 50%; background: var(--gold-sheen);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.55), inset 0 -1px 2px rgba(60,45,25,.35), 0 1px 1px rgba(60,45,25,.2); }
 
 .ab { position: relative; width: 170px; height: 156px; justify-self: center; }
-.round { position: absolute; border-radius: 50%; display: grid; place-items: center; font-weight: 800; }
-.label { position: absolute; font-size: 9px; letter-spacing: .22em; font-weight: 700; color: rgba(255,255,255,.6); white-space: nowrap; transform: translateX(-50%); }
+.round { position: absolute; border-radius: 50%; display: grid; place-items: center; }
 
-.pill { width: 74px; height: 22px; border-radius: 999px; font-size: 8px; letter-spacing: .2em; font-weight: 800; transform: rotate(-24deg); }
-.pill.down { transform: rotate(-24deg) scale(.93); }
+/* A and B: a stone set in a turned-brass bezel. */
+.set { background: conic-gradient(from 210deg, #E8D6AA, #B08D57 18%, #8A6A3A 32%, #C9AC74 50%, #EADBB4 62%, #A58149 80%, #E8D6AA);
+  box-shadow: inset 0 0 0 1px rgba(138,106,58,.55), 0 2px 3px rgba(60,45,25,.14), 0 14px 22px -12px rgba(60,45,25,.55); }
+.set .stone { display: grid; place-items: center; width: calc(100% - 10px); height: calc(100% - 10px); border-radius: 50%;
+  font: 600 34px/1 var(--font-display); color: #FBF8F2;
+  background: radial-gradient(circle at 34% 26%, rgba(255,255,255,.5), rgba(255,255,255,0) 44%),
+              radial-gradient(circle at 66% 80%, rgba(0,0,0,.34), rgba(0,0,0,0) 62%), var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.28), inset 0 2px 8px rgba(0,0,0,.22);
+  transition: background-color .4s ease-out, box-shadow .15s ease-out; }
+.set.b .stone { width: calc(100% - 8px); height: calc(100% - 8px); font-size: 26px; color: var(--ink);
+  background: radial-gradient(circle at 34% 26%, #FFFFFF, #F6F0E5 55%, #E9DFCC 100%);
+  box-shadow: inset 0 0 0 1px rgba(28,26,23,.14), inset 0 -2px 6px rgba(60,45,25,.12); }
+.set.down { transform: scale(.95); box-shadow: inset 0 0 0 1px rgba(138,106,58,.55), 0 1px 2px rgba(60,45,25,.18), 0 6px 12px -8px rgba(60,45,25,.5); }
+.set.down .stone { box-shadow: inset 0 0 0 1px rgba(0,0,0,.3), inset 0 4px 12px rgba(0,0,0,.35); }
+.set.b.down .stone { box-shadow: inset 0 0 0 1px rgba(28,26,23,.16), inset 0 3px 8px rgba(60,45,25,.22); }
+.set:disabled { opacity: .42; filter: saturate(.55); }
 
-.grille { position: absolute; right: 34px; bottom: 26px; display: flex; gap: 7px; transform: rotate(-28deg); pointer-events: none; }
-.grille span { width: 5px; height: 46px; border-radius: 3px; background: rgba(0,0,0,.28); box-shadow: inset 0 1px 2px rgba(0,0,0,.5), 0 1px 0 rgba(255,255,255,.18); }
+.label { position: absolute; font: 600 9.5px/1 var(--font-ui); letter-spacing: .24em; text-transform: uppercase;
+  color: var(--gold-ink); white-space: nowrap; transform: translateX(-50%); }
 
-.num { font-variant-numeric: tabular-nums; }
+.pill { display: inline-flex; align-items: center; justify-content: center; gap: 9px; height: 48px; padding: 0 20px; border-radius: 999px;
+  font: 600 10.5px/1 var(--font-ui); letter-spacing: .22em; text-transform: uppercase; color: var(--ink);
+  background: linear-gradient(180deg, #FFFEFB, #F3EDE2); border: 1px solid rgba(28,26,23,.14);
+  box-shadow: inset 0 1px 0 #fff, 0 6px 12px -8px rgba(60,45,25,.4); }
+.pill.down { transform: scale(.96); background: var(--sand); box-shadow: inset 0 1px 3px rgba(60,45,25,.15); }
+.pill:disabled { opacity: .4; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid var(--gold); transition: background .2s ease-out; }
+.pill .dot.on { background: var(--gold-sheen); border-color: var(--gold-deep); }
+
+/* Dial content */
+.k { font: 600 10px/1.2 var(--font-ui); letter-spacing: .26em; text-transform: uppercase; color: var(--gold-ink); }
+.serif { font-family: var(--font-display); font-weight: 500; letter-spacing: -.01em; }
+.num { font-variant-numeric: lining-nums tabular-nums; }
+.rule { width: 34px; height: 1px; background: var(--gold); opacity: .7; margin: 14px auto; }
+.sub { font-size: 14px; line-height: 1.4; color: var(--muted-ink); }
+.chip { display: inline-flex; align-items: center; height: 24px; padding: 0 11px; border-radius: 999px;
+  font: 600 11px/1 var(--font-ui); border: 1px solid rgba(176,141,87,.55); background: rgba(255,253,248,.7); color: var(--ink); }
+.status { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); height: 26px; padding: 0 14px; border-radius: 999px;
+  display: inline-flex; align-items: center; font: 600 10px/1 var(--font-ui); letter-spacing: .26em; text-indent: .26em; text-transform: uppercase;
+  border: 1px solid rgba(176,141,87,.55); color: var(--gold-ink); background: rgba(255,253,248,.7);
+  transition: background-color .3s ease-out, color .3s ease-out, border-color .3s ease-out; }
+.status.live { background: var(--accent); border-color: var(--accent); color: #FBF8F2; }
+.key { display: inline-grid; place-items: center; min-width: 30px; height: 26px; padding: 0 8px; margin-right: 10px; border-radius: 6px;
+  font: 600 12px/1 var(--font-ui); color: var(--ink); background: #FFFEFB; border: 1px solid rgba(28,26,23,.16);
+  box-shadow: 0 1px 0 rgba(28,26,23,.08); }
+
 @keyframes spin { to { transform: rotate(360deg) } }
-@keyframes flash { 0% { opacity: 0; transform: scale(.9) } 20% { opacity: 1; transform: scale(1.04) } 100% { opacity: 1; transform: scale(1) } }
-@keyframes pulse { 0%,100% { opacity: .45 } 50% { opacity: 1 } }
+@keyframes flash { 0% { opacity: 0; transform: scale(.94) } 100% { opacity: 1; transform: scale(1) } }
+@keyframes pulse { 0%,100% { opacity: .5 } 50% { opacity: 1 } }
+@keyframes fade { from { opacity: 0 } }
+.fade { animation: fade .35s ease-out both; }
 
 @media (max-width: 400px) and (orientation: portrait) { .dpad, .ab { transform: scale(.88); } }
+@media (max-height: 640px) and (orientation: portrait) { .shell { gap: 12px; padding: 16px 16px 16px; } .controls { height: 172px; } }
 @media (orientation: landscape) and (max-height: 560px) {
-  .shell { width: min(900px, 100%); height: 100%; border-radius: 40px; flex-direction: row; align-items: center; padding: 16px 22px; gap: 10px; }
-  .top, .pills, .grille { display: none; }
+  .shell { width: min(900px, 100%); height: 100%; border-radius: 34px; flex-direction: row; align-items: center; padding: 16px 22px; gap: 14px; }
+  .top, .pills { display: none; }
   .controls { display: contents; }
   .dpad { order: 1; flex: 0 0 auto; }
   .screen { order: 2; flex: 1 1 auto; height: 100%; min-height: 0; width: auto; }
   .ab { order: 3; flex: 0 0 auto; }
 }
+@media (prefers-reduced-motion: reduce) { .shell, .fade { animation: none; } }
 `
 
 const STORE_KEY = 'claw.player'
@@ -195,81 +246,67 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
   const canMove = playing && !busy
   const onA = screen === 'timeup' ? sendRequeue : sendGrab
   const aEnabled = (playing && !busy) || screen === 'timeup'
-  const urgency = timeLeft > 10 ? '#3ddc84' : timeLeft > 5 ? '#ffb238' : '#ff4d4d'
+  // Time runs in brass, warms to bronze, then turns rubis for the last seconds.
+  const urgency = timeLeft > 10 ? '#B08D57' : timeLeft > 5 ? '#9A6A2E' : '#A8343A'
 
-  const vars = {
-    '--glow': `${accent}55`,
-    '--accent-soft': `${accent}66`,
-  } as CSSProperties
+  const vars = { '--accent': accent } as CSSProperties
 
   return (
     <div className="ctl" style={vars}>
       <style>{CSS}</style>
-      <div className="blob" style={{ width: 340, height: 340, left: -110, top: -60, background: '#7b3fe4' }} />
-      <div className="blob" style={{ width: 300, height: 300, right: -120, top: '30%', background: '#e04fc8', animationDelay: '-5s' }} />
-      <div className="blob" style={{ width: 360, height: 260, left: '10%', bottom: -120, background: '#2fb6ff', opacity: 0.55, animationDelay: '-9s' }} />
 
       <div className="shell">
         <div className="top">
-          <span><span className="led" style={{ background: accent, boxShadow: `0 0 10px ${accent}` }} />CLAW</span>
-          <span>{auth.firstName.toUpperCase()}</span>
+          <span className="who"><span className="gem" aria-hidden="true" /><b>{auth.firstName}</b></span>
+          <SponsorPlate height={26} padX={9} padY={6} />
         </div>
 
-        <div className="screen">
+        <div className="screen" aria-live="polite">
           <ScreenContent
             screen={screen} phase={phase} score={score} timeLeft={timeLeft} urgency={urgency}
-            accent={accent} name={auth.firstName} queuePosition={queuePosition} queueTotal={queueTotal}
+            accent={accent} jewel={slot ? JEWEL_NAMES[slot] : ''} queuePosition={queuePosition} queueTotal={queueTotal}
             help={help} winColor={winColor}
           />
         </div>
 
         <div className="controls">
           <div className="dpad">
-            <div className="bar" style={{ left: 0, top: 52, width: 156, height: 52 }} />
-            <div className="bar" style={{ left: 52, top: 0, width: 52, height: 156 }} />
+            <Cross />
             <button className="arm" disabled style={{ left: 52, top: 0 }} aria-label="Haut"><Arrow dir="up" /></button>
             <button className="arm" disabled style={{ left: 52, top: 104 }} aria-label="Bas"><Arrow dir="down" /></button>
             <HoldButton className="arm" style={{ left: 0, top: 52 }} disabled={!canMove} label="Gauche"
               onDown={() => sendMove('left')} onUp={() => sendMove('stop')}><Arrow dir="left" /></HoldButton>
             <HoldButton className="arm" style={{ left: 104, top: 52 }} disabled={!canMove} label="Droite"
               onDown={() => sendMove('right')} onUp={() => sendMove('stop')}><Arrow dir="right" /></HoldButton>
-            <div className="hub">
-              <div style={{ width: 20, height: 20, borderRadius: '50%', background: 'rgba(0,0,0,.18)', boxShadow: 'inset 0 2px 4px rgba(0,0,0,.4)' }} />
-            </div>
+            <div className="hub"><i /></div>
           </div>
 
           <div className="ab">
             <HoldButton
-              className="glass-btn round" label="B — aide" onDown={() => { buzz(15, true); setHelp(h => !h) }}
-              style={{ left: 6, top: 66, width: 66, height: 66, fontSize: 22 }}
-            >B</HoldButton>
-            <span className="label" style={{ left: 39, top: 140 }}>AIDE</span>
+              className="btn set b round" label="B — aide" onDown={() => { buzz(15, true); setHelp(h => !h) }}
+              style={{ left: 6, top: 66, width: 66, height: 66 }}
+            ><span className="stone">B</span></HoldButton>
+            <span className="label" style={{ left: 39, top: 142 }}>Aide</span>
             <HoldButton
-              className="glass-btn round" label="A — attraper" disabled={!aEnabled} onDown={onA}
-              style={{
-                right: 4, top: 6, width: 92, height: 92, fontSize: 30,
-                background: `radial-gradient(circle at 34% 28%, rgba(255,255,255,.75), ${accent}cc 46%, ${accent}66 100%)`,
-                boxShadow: aEnabled
-                  ? `0 0 34px ${accent}aa, 0 14px 28px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.7), inset 0 -4px 10px rgba(0,0,0,.25)`
-                  : undefined,
-              }}
-            >A</HoldButton>
-            <span className="label" style={{ right: -6, top: 104, transform: 'none' }}>
-              {screen === 'timeup' ? 'REJOUER' : 'ATTRAPER'}
+              className="btn set round" label="A — attraper" disabled={!aEnabled} onDown={onA}
+              style={{ right: 4, top: 6, width: 92, height: 92 }}
+            ><span className="stone">A</span></HoldButton>
+            <span className="label" style={{ left: 120, top: 108 }}>
+              {screen === 'timeup' ? 'Rejouer' : 'Attraper'}
             </span>
           </div>
         </div>
 
         <div className="pills">
-          <HoldButton className="glass-btn pill" label="Vibration" onDown={() => { if (!haptics) { vibrate(30); requestTap() } setHaptics(h => !h) }}>
-            {haptics ? 'VIBRA ON' : 'VIBRA OFF'}
+          <HoldButton className="btn pill" label={haptics ? 'Vibration activée' : 'Vibration coupée'}
+            onDown={() => { if (!haptics) { vibrate(30); requestTap() } setHaptics(h => !h) }}>
+            <span className={`dot${haptics ? ' on' : ''}`} aria-hidden="true" />
+            {haptics ? 'Vibra on' : 'Vibra off'}
           </HoldButton>
-          <HoldButton className="glass-btn pill" label="Rejouer" disabled={screen !== 'timeup'} onDown={sendRequeue}>
-            REJOUER
+          <HoldButton className="btn pill" label="Rejouer" disabled={screen !== 'timeup'} onDown={sendRequeue}>
+            Rejouer
           </HoldButton>
         </div>
-
-        <div className="grille">{Array.from({ length: 6 }, (_, i) => <span key={i} />)}</div>
       </div>
     </div>
   )
@@ -277,124 +314,144 @@ function Pad({ auth, onSignOut }: { auth: Auth; onSignOut: () => void }) {
 
 interface ScreenProps {
   screen: Screen; phase: Phase; score: number; timeLeft: number; urgency: string
-  accent: string; name: string; queuePosition: number; queueTotal: number
+  accent: string; jewel: string; queuePosition: number; queueTotal: number
   help: boolean; winColor: string | null
 }
 
 function ScreenContent(p: ScreenProps) {
-  const small: CSSProperties = { fontSize: 10, letterSpacing: '.26em', fontWeight: 700, color: 'rgba(255,255,255,.6)' }
-
   if (p.winColor) {
     return (
-      <div style={{ animation: 'flash .5s ease-out' }}>
+      <div key="win" style={{ animation: 'flash .5s cubic-bezier(.2,.7,.2,1) both' }}>
         <div style={{
-          width: 86, height: 86, borderRadius: '50%', margin: '0 auto 14px',
-          background: `radial-gradient(circle at 32% 28%, #fff 0%, ${p.winColor} 45%, rgba(0,0,0,.35) 120%)`,
-          boxShadow: `0 0 40px ${p.winColor}`,
+          width: 84, height: 84, borderRadius: '50%', margin: '0 auto 22px',
+          background: `radial-gradient(circle at 33% 27%, rgba(255,255,255,.85), rgba(255,255,255,0) 46%), radial-gradient(circle at 66% 78%, rgba(0,0,0,.3), rgba(0,0,0,0) 62%), ${p.winColor}`,
+          boxShadow: '0 0 0 4px #FBF8F2, 0 0 0 5px #B08D57, 0 18px 28px -14px rgba(60,45,25,.55)',
         }} />
-        <div style={{ fontSize: 34, fontWeight: 900, letterSpacing: '-.02em' }}>GAGNÉ !</div>
-        <div style={{ ...small, marginTop: 6 }}>BALLE ATTRAPÉE</div>
+        <div className="serif" style={{ fontSize: 50, lineHeight: 1, fontStyle: 'italic' }}>Gagné !</div>
+        <div className="rule" />
+        <div className="k">Balle attrapée</div>
       </div>
     )
   }
 
   if (p.help) {
     return (
-      <div style={{ display: 'grid', gap: 12, fontSize: 14, fontWeight: 600 }}>
-        <div style={small}>COMMENT JOUER</div>
-        <div>◀ ▶ &nbsp;déplacer la pince</div>
-        <div>A &nbsp;descendre et attraper</div>
-        <div style={{ color: 'rgba(255,255,255,.65)', fontWeight: 500 }}>{TURN_DURATION} s par tour · 3 joueurs max</div>
-        <div style={{ ...small, marginTop: 4 }}>B POUR FERMER</div>
+      <div key="help" className="fade" style={{ display: 'grid', gap: 14, fontSize: 15, justifyItems: 'start' }}>
+        <div className="k" style={{ justifySelf: 'center' }}>Comment jouer</div>
+        <div className="serif" style={{ fontSize: 28, lineHeight: 1, justifySelf: 'center', marginBottom: 4 }}>La pince</div>
+        <div><span className="key">◀ ▶</span>déplacer la pince</div>
+        <div><span className="key">A</span>descendre et attraper</div>
+        <div className="sub" style={{ justifySelf: 'center', marginTop: 2 }}>{TURN_DURATION} s par tour · 3 joueurs max</div>
+        <div className="k" style={{ justifySelf: 'center', marginTop: 2 }}>B pour fermer</div>
       </div>
     )
   }
 
   if (p.screen === 'connecting') {
     return (
-      <>
+      <div key="conn" className="fade">
         <div style={{
-          width: 54, height: 54, borderRadius: '50%', border: '3px solid rgba(255,255,255,.15)',
-          borderTopColor: p.accent, animation: 'spin 0.9s linear infinite', marginBottom: 16,
+          width: 44, height: 44, borderRadius: '50%', margin: '0 auto 18px',
+          border: '1.5px solid rgba(28,26,23,.10)', borderTopColor: '#B08D57',
+          animation: 'spin 1.2s linear infinite',
         }} />
-        <div style={small}>CONNEXION</div>
-      </>
+        <div className="k">Connexion</div>
+      </div>
     )
   }
 
   if (p.screen === 'waiting') {
     return (
-      <>
-        <div style={small}>FILE D'ATTENTE</div>
-        <div className="num" style={{ fontSize: 92, fontWeight: 800, lineHeight: 1, margin: '10px 0 6px', letterSpacing: '-.04em' }}>
+      <div key="wait" className="fade">
+        <div className="k">File d'attente</div>
+        <div className="serif num" style={{ fontSize: 108, fontWeight: 500, lineHeight: 1, margin: '14px 0 2px' }}>
           {p.queuePosition || '…'}
         </div>
-        <div style={{ fontSize: 14, color: 'rgba(255,255,255,.75)' }}>
+        <div className="sub">
           {p.queuePosition <= 1 ? 'Tu es le prochain' : `sur ${p.queueTotal} en attente`}
         </div>
-        <div style={{ ...small, marginTop: 14, animation: 'pulse 2s ease-in-out infinite' }}>ON T'APPELLE BIENTÔT</div>
-      </>
+        <div className="rule" />
+        <div className="k" style={{ animation: 'pulse 2.4s ease-in-out infinite' }}>On t'appelle bientôt</div>
+      </div>
     )
   }
 
   if (p.screen === 'timeup') {
     return (
-      <>
-        <div style={{ ...small, color: '#ff8a8a' }}>FIN DU TOUR</div>
-        <div style={{ fontSize: 32, fontWeight: 900, margin: '10px 0', letterSpacing: '-.02em' }}>Temps écoulé</div>
-        <div style={{ fontSize: 14, color: 'rgba(255,255,255,.75)' }}>Appuie sur A pour rejouer</div>
-      </>
+      <div key="up" className="fade">
+        <div className="k" style={{ color: '#A8343A' }}>Fin du tour</div>
+        <div className="serif" style={{ fontSize: 42, lineHeight: 1.05, margin: '14px 0 0' }}>Temps <em>écoulé</em></div>
+        <div className="rule" />
+        <div className="sub">Appuie sur A pour rejouer</div>
+      </div>
     )
   }
 
   const frac = Math.max(0, Math.min(1, p.timeLeft / TURN_DURATION))
-  const status = p.phase === 'idle' ? 'PRÊT' : p.phase === 'descending' ? 'DESCENTE' : 'REMONTÉE'
+  const status = p.phase === 'idle' ? 'Prêt' : p.phase === 'descending' ? 'Descente' : 'Remontée'
+  const low = p.timeLeft <= 5
   return (
     <>
-      <div style={{ position: 'absolute', top: 14, left: 16, right: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700 }}>
-          <span style={{ width: 9, height: 9, borderRadius: '50%', background: p.accent, boxShadow: `0 0 10px ${p.accent}` }} />
-          {p.name}
+      <div style={{ position: 'absolute', top: 14, left: 16, right: 16, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+        <span className="k" style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+          <span className="gem" aria-hidden="true" />
+          Pince {p.jewel}
         </span>
-        <span className="num" style={{ fontSize: 12, fontWeight: 700, background: 'rgba(255,255,255,.14)', borderRadius: 999, padding: '3px 10px' }}>
-          {p.score} pt{p.score > 1 ? 's' : ''}
-        </span>
+        <span className="chip num">{p.score} pt{p.score > 1 ? 's' : ''}</span>
       </div>
-      <div style={{ position: 'relative', width: '58%', maxWidth: 170, aspectRatio: '1' }}>
-        <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-          <circle cx="50" cy="50" r={RING_R} fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="5" />
-          {[{ w: 11, o: 0.22 }, { w: 5, o: 1 }].map(({ w, o }) => (
-            <circle key={w} cx="50" cy="50" r={RING_R} fill="none" stroke={p.urgency} strokeWidth={w} strokeLinecap="round"
-              strokeDasharray={RING_C} strokeDashoffset={RING_C * (1 - frac)} opacity={o}
-              style={{ transition: 'stroke-dashoffset 1s linear, stroke .4s' }} />
-          ))}
+      <div style={{ position: 'relative', width: '62%', maxWidth: 190, aspectRatio: '1' }}>
+        <svg viewBox="0 0 100 100" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)', overflow: 'visible' }} aria-hidden="true">
+          {Array.from({ length: TURN_DURATION }, (_, i) => {
+            const a = (i / TURN_DURATION) * 2 * Math.PI
+            const major = i % 5 === 0
+            const r1 = major ? 46.2 : 47.2, r2 = 49.4
+            return (
+              <line key={i} x1={50 + r1 * Math.cos(a)} y1={50 + r1 * Math.sin(a)} x2={50 + r2 * Math.cos(a)} y2={50 + r2 * Math.sin(a)}
+                stroke={i < p.timeLeft ? '#8A6A3A' : 'rgba(28,26,23,.16)'} strokeWidth={major ? 0.9 : 0.5} strokeLinecap="round"
+                style={{ transition: 'stroke .4s' }} />
+            )
+          })}
+          <circle cx="50" cy="50" r={RING_R} fill="none" stroke="rgba(28,26,23,.08)" strokeWidth="1.2" />
+          <circle cx="50" cy="50" r={RING_R} fill="none" stroke={p.urgency} strokeWidth="2.4" strokeLinecap="round"
+            strokeDasharray={RING_C} strokeDashoffset={RING_C * (1 - frac)}
+            style={{ transition: 'stroke-dashoffset 1s linear, stroke .4s' }} />
         </svg>
         <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
           <div>
-            <div className="num" style={{ fontSize: 48, fontWeight: 800, lineHeight: 1, letterSpacing: '-.03em', color: p.timeLeft <= 5 ? p.urgency : '#fff' }}>
+            <div className="serif num" style={{ fontSize: 64, fontWeight: 600, lineHeight: 1, color: low ? p.urgency : '#1C1A17', transition: 'color .4s' }}>
               {p.timeLeft}
             </div>
-            <div style={{ ...small, fontSize: 8, marginTop: 4 }}>SECONDES</div>
+            <div className="k" style={{ fontSize: 8.5, marginTop: 6 }}>Secondes</div>
           </div>
         </div>
       </div>
-      <div style={{
-        position: 'absolute', bottom: 14, fontSize: 10, letterSpacing: '.24em', fontWeight: 800,
-        padding: '5px 14px', borderRadius: 999,
-        background: p.phase === 'idle' ? 'rgba(255,255,255,.12)' : p.accent,
-        boxShadow: p.phase === 'idle' ? 'none' : `0 0 16px ${p.accent}`,
-      }}>
-        {status}
-      </div>
+      <div className={`status${p.phase === 'idle' ? '' : ' live'}`}>{status}</div>
     </>
+  )
+}
+
+// The d-pad body: two rounded bars, outlined once so no seam shows where they cross.
+function Cross() {
+  const bars = [{ x: 0, y: 52, w: 156, h: 52 }, { x: 52, y: 0, w: 52, h: 156 }]
+  return (
+    <svg className="cross" width="156" height="156" viewBox="0 0 156 156" aria-hidden="true">
+      <defs>
+        <linearGradient id="porcelain" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFFEFB" />
+          <stop offset="1" stopColor="#EFE7DA" />
+        </linearGradient>
+      </defs>
+      {bars.map((b, i) => <rect key={`o${i}`} x={b.x + .5} y={b.y + .5} width={b.w - 1} height={b.h - 1} rx="14" fill="none" stroke="rgba(28,26,23,.16)" />)}
+      {bars.map((b, i) => <rect key={`f${i}`} x={b.x + 1} y={b.y + 1} width={b.w - 2} height={b.h - 2} rx="13.5" fill="url(#porcelain)" />)}
+    </svg>
   )
 }
 
 function Arrow({ dir }: { dir: 'up' | 'down' | 'left' | 'right' }) {
   const rot = { up: -90, down: 90, left: 180, right: 0 }[dir]
   return (
-    <svg width="18" height="18" viewBox="0 0 18 18" style={{ transform: `rotate(${rot}deg)` }}>
-      <path d="M5 3 L14 9 L5 15 Z" fill="currentColor" strokeLinejoin="round" stroke="currentColor" strokeWidth="2" />
+    <svg width="14" height="14" viewBox="0 0 18 18" style={{ transform: `rotate(${rot}deg)` }} aria-hidden="true">
+      <path d="M5.5 3.5 L14 9 L5.5 14.5 Z" fill="currentColor" strokeLinejoin="round" stroke="currentColor" strokeWidth="1.6" />
     </svg>
   )
 }

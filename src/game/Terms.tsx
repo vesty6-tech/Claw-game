@@ -2,17 +2,27 @@
 // whole text reviewed before use. Bump TERMS_VERSION in registrations.ts when it changes.
 
 const CSS = `
-.cgu { min-height: 100vh; background: #0c0814; color: #fff; font-family: 'Inter Tight', system-ui, sans-serif;
-  padding: max(24px, env(safe-area-inset-top)) 18px 48px; }
-.cgu article { max-width: 680px; margin: 0 auto; border-radius: 28px; padding: 28px 24px;
-  background: linear-gradient(155deg, rgba(255,255,255,.14), rgba(255,255,255,.05));
-  border: 1px solid rgba(255,255,255,.25); }
-.cgu h1 { font-size: 28px; letter-spacing: -.02em; margin: 0 0 6px; }
-.cgu h2 { font-size: 17px; margin: 28px 0 8px; color: #d9c4ff; }
-.cgu p, .cgu li { font-size: 15px; line-height: 1.6; color: rgba(255,255,255,.82); }
-.cgu ul { padding-left: 20px; }
-.cgu .meta { color: rgba(255,255,255,.5); font-size: 13px; }
-.cgu mark { background: rgba(255,200,80,.22); color: #ffe2a8; border-radius: 4px; padding: 0 4px; }
+.cgu { min-height: 100vh; background: var(--paper); color: var(--ink); font-family: var(--font-ui);
+  padding: max(28px, env(safe-area-inset-top)) 16px max(48px, env(safe-area-inset-bottom)); }
+.cgu article { position: relative; max-width: 680px; margin: 0 auto; border-radius: 6px; padding: 40px 26px 36px;
+  background: var(--porcelain); border: 1px solid var(--hairline); box-shadow: var(--shadow-soft); }
+.cgu article::before { content: ''; position: absolute; inset: 7px; border: 1px solid rgba(176,141,87,.38); border-radius: 3px; pointer-events: none; }
+.cgu .eyebrow { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 18px;
+  font: 600 10.5px/1 var(--font-ui); letter-spacing: .28em; text-transform: uppercase; color: var(--gold-ink); }
+.cgu .eyebrow::before, .cgu .eyebrow::after { content: ''; width: 26px; height: 1px; background: var(--gold); opacity: .7; }
+.cgu h1 { text-align: center; font: 500 40px/1.05 var(--font-display); letter-spacing: -.01em; margin: 0 0 10px; color: var(--ink); }
+.cgu .meta { text-align: center; color: var(--muted-ink); font-size: 13px; }
+.cgu .meta::after { content: ''; display: block; width: 34px; height: 1px; margin: 26px auto 4px; background: var(--gold); opacity: .7; }
+.cgu h2 { font: 600 23px/1.2 var(--font-display); letter-spacing: -.005em; margin: 30px 0 10px; color: var(--ink); }
+.cgu p, .cgu li { font-size: 15px; line-height: 1.65; color: #3A352E; }
+.cgu p + p { margin-top: 10px; }
+.cgu ul { padding-left: 0; list-style: none; display: grid; gap: 8px; margin-top: 10px; }
+.cgu li { position: relative; padding-left: 20px; }
+.cgu li::before { content: ''; position: absolute; left: 2px; top: .72em; width: 5px; height: 5px; transform: rotate(45deg);
+  background: var(--gold); }
+.cgu mark { background: rgba(176,141,87,.16); color: #5E4724; border-radius: 2px; padding: 0 4px;
+  box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+@media (min-width: 640px) { .cgu article { padding: 56px 56px 48px; } .cgu h1 { font-size: 48px; } }
 `
 
 const F = ({ children }: { children: string }) => <mark>{children}</mark>
@@ -22,6 +32,7 @@ export default function Terms() {
     <div className="cgu">
       <style>{CSS}</style>
       <article>
+        <div className="eyebrow">Digital Bike · Claw</div>
         <h1>Conditions d'utilisation</h1>
         <p className="meta">Version du 28 novembre 2026</p>
 
