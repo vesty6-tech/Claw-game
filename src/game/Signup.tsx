@@ -188,9 +188,9 @@ export default function Signup({ campaign, onDone }: { campaign: PublicCampaign;
       <style>{CSS}</style>
       <div className="su-wrap">
         <form className="su-card" onSubmit={submit} noValidate>
-          <div className="eyebrow">{campaign.clientName || 'Claw'}</div>
+          <div className="eyebrow">{campaign.clientName || (campaign.gameType === 'slice' ? 'Éclats' : 'Claw')}</div>
           <h1>Prêt à <em>jouer</em> ?</h1>
-          <p className="lead">{campaign.name ? <>{campaign.name}<br /></> : null}Inscris-toi pour prendre la pince.</p>
+          <p className="lead">{campaign.name ? <>{campaign.name}<br /></> : null}{campaign.gameType === 'slice' ? 'Inscris-toi pour entrer dans la ronde des Éclats.' : 'Inscris-toi pour prendre la pince.'}</p>
 
           {campaign.prizes.length > 0 && (
             <div className="gifts">
