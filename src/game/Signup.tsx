@@ -187,7 +187,7 @@ export default function Signup({ campaign, onDone }: { campaign: PublicCampaign;
           {campaign.prizes.length > 0 && (
             <div className="gifts">
               <span className="lbl">À gagner</span>
-              <p>{campaign.prizes.map((g, i) => <span key={g.id}>{i > 0 && <i aria-hidden="true">·</i>}{g.name}</span>)}</p>
+              <p aria-label={campaign.prizes.map(g => g.name).join(', ')}>{campaign.prizes.map((g, i) => <span key={g.id}>{i > 0 && <i aria-hidden="true">·</i>}{g.name}</span>)}</p>
             </div>
           )}
 

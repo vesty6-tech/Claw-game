@@ -36,7 +36,8 @@ export function formatFrLong(isoDate: string) {
 export function closedCopy(c: Pick<CampaignInfo, 'state' | 'startsAt'> | null) {
   switch (c?.state) {
     case 'upcoming': return { eyebrow: 'Bientôt', title: 'La partie commence', em: `le ${formatFrLong(c.startsAt)}`, sub: 'Revenez à l’ouverture pour tenter votre chance.' }
-    case 'ended': return { eyebrow: 'Terminé', title: 'Campagne terminée,', em: 'merci !', sub: 'Merci à toutes et à tous d’avoir joué.' }
+    case 'ended':
+    case 'archived': return { eyebrow: 'Terminé', title: 'Campagne terminée,', em: 'merci !', sub: 'Merci à toutes et à tous d’avoir joué.' }
     case 'draft': return { eyebrow: 'En préparation', title: 'Le jeu se', em: 'prépare', sub: 'Revenez très bientôt.' }
     default: return { eyebrow: 'Indisponible', title: 'Jeu', em: 'introuvable', sub: 'Vérifiez le lien ou scannez à nouveau le QR code.' }
   }

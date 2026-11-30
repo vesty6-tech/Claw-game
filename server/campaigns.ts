@@ -86,7 +86,8 @@ export async function resolveDefaultCampaign(now = new Date()) {
 // ---- Public shape ----
 
 export async function publicCampaign(c: CampaignRow) {
-  const prizes = (await listPrizes(c.id)).filter(p => p.active)
+  // Only gifts that can still come out: active, with stock left.
+  const prizes = (await listPrizes(c.id)).filter(p => p.active && p.stock_total > p.won)
   return {
     slug: c.slug,
     name: c.name,

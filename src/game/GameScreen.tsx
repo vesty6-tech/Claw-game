@@ -101,8 +101,8 @@ const LUXE_CSS = `
   .luxe .toast-gift { font: 500 clamp(26px, 2.3vw, 44px)/1.08 var(--serif); letter-spacing: -0.005em; margin-top: 14px; max-width: 18ch; margin-inline: auto; }
   .luxe .toast.miss { min-width: clamp(220px, 19vw, 360px); padding-bottom: clamp(14px, 1.3vw, 24px); }
   .luxe .toast.miss .toast-title { font-size: clamp(28px, 2.5vw, 46px); margin: 10px 0 12px; }
-  .luxe .state-title { font: 600 clamp(20px, 1.75vw, 34px)/1.08 var(--serif); margin: clamp(12px, 1vw, 18px) auto 0; letter-spacing: -0.005em; max-width: 13ch; }
-  .luxe .state-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); display: block; }
+  .luxe .state-title { font: 600 clamp(20px, 1.75vw, 34px)/1.08 var(--serif); margin: clamp(12px, 1vw, 18px) auto 0; letter-spacing: -0.005em; max-width: 16ch; }
+  .luxe .state-title em { font-style: italic; font-weight: 500; color: var(--gold-deep); display: block; white-space: nowrap; }
   .luxe .state-card { min-width: clamp(200px, 17vw, 320px); max-width: clamp(240px, 22vw, 400px); }
   .luxe .pearl {
     width: clamp(22px, 1.8vw, 32px); aspect-ratio: 1; border-radius: 50%; margin: 14px auto 0;
