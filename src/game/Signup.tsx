@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { closedCopy, type CampaignInfo, type PublicCampaign } from './campaign'
+import { closedCopy, deviceId, type CampaignInfo, type PublicCampaign } from './campaign'
 
 export interface Auth { token: string; firstName: string }
 
@@ -163,7 +163,7 @@ export default function Signup({ campaign, onDone }: { campaign: PublicCampaign;
       const res = await fetch(`/api/campaigns/${encodeURIComponent(campaign.slug)}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ firstName, email, acceptTerms, marketingOptIn }),
+        body: JSON.stringify({ firstName, email, acceptTerms, marketingOptIn, deviceId: deviceId() }),
       })
       const data = await res.json()
       if (!data.ok) { setError(data.error ?? 'Inscription impossible.'); return }

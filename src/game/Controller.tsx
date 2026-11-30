@@ -18,6 +18,7 @@ type Phase = 'idle' | 'descending' | 'ascending'
 type Screen = 'connecting' | 'waiting' | 'playing' | 'timeup' | 'limit'
 interface Gift { name: string; description: string }
 interface Result { gift: Gift | null; claimCode: string | null; color: string }
+type LimitReason = 'won' | 'total' | 'daily'
 interface WonGift { name: string; claimCode: string; redeemedAt?: string | null }
 
 const CSS = PLATE_CSS + `
@@ -233,6 +234,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
   const [queuePosition, setQueuePosition] = useState(1)
   const [queueTotal, setQueueTotal] = useState(1)
   const [result, setResult] = useState<Result | null>(null)
+  const [limit, setLimit] = useState<LimitReason>('daily')
   const [wins, setWins] = useState<WonGift[]>(() => readWins(slug))
   const ballColorRef = useRef('#ccc')
   const [help, setHelp] = useState(false)
@@ -285,7 +287,9 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
     })
     // The campaign closed (end time, or archived from the back office): the parent shows the card.
     socket.on('campaign', (c: CampaignInfo) => { if (c.state !== 'live') onCampaignRef.current(c.state) })
-    socket.on('limit_reached', () => { setScreen('limit'); setSlot(null); slotRef.current = null })
+    socket.on('limit_reached', (m: { reason?: LimitReason } | undefined) => {
+      setLimit(m?.reason ?? 'daily'); setScreen('limit'); setSlot(null); slotRef.current = null
+    })
     // The room's `win` comes first and carries the ball; `result` is ours alone and carries the gift.
     socket.on('win', (ev: { prize?: { color: string }; slot: number }) => {
       if (ev.slot === slotRef.current) ballColorRef.current = ev.prize?.color || '#ccc'
@@ -354,7 +358,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
           <ScreenContent
             screen={screen} phase={phase} score={score} timeLeft={timeLeft} urgency={urgency}
             accent={accent} jewel={slot ? JEWEL_NAMES[slot] : ''} queuePosition={queuePosition} queueTotal={queueTotal}
-            help={help} result={result} wins={wins}
+            help={help} result={result} wins={wins} limit={limit}
             onDismiss={() => { buzz(15, true); setResult(null) }}
           />
         </div>
@@ -406,7 +410,7 @@ function Pad({ auth, campaign, onSignOut, onCampaign }: PadProps) {
 interface ScreenProps {
   screen: Screen; phase: Phase; score: number; timeLeft: number; urgency: string
   accent: string; jewel: string; queuePosition: number; queueTotal: number
-  help: boolean; result: Result | null; wins: WonGift[]; onDismiss: () => void
+  help: boolean; result: Result | null; wins: WonGift[]; onDismiss: () => void; limit: LimitReason
 }
 
 const ballStyle = (color: string, size: number): CSSProperties => ({
@@ -472,12 +476,17 @@ function ScreenContent(p: ScreenProps) {
   }
 
   if (p.screen === 'limit') {
+    const copy = p.limit === 'won'
+      ? { k: 'Un lot par personne', a: 'Lot', em: 'gagné', b: ' !', sub: 'Ta participation est terminée. Présente ton code au stand.' }
+      : p.limit === 'total'
+        ? { k: 'Parties terminées', a: 'Merci d’avoir', em: 'joué', b: ' !', sub: 'Tu as joué toutes tes parties.' }
+        : { k: 'Limite du jour', a: 'À', em: 'demain', b: ' !', sub: "Tu as joué toutes tes parties pour aujourd'hui." }
     return (
       <div key="limit" className="fade">
-        <div className="k">Limite du jour</div>
-        <div className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: '14px 0 0' }}>À <em>demain</em> !</div>
+        <div className="k">{copy.k}</div>
+        <div className="serif" style={{ fontSize: 38, lineHeight: 1.05, margin: '14px 0 0' }}>{copy.a} <em>{copy.em}</em>{copy.b}</div>
         <div className="rule" />
-        <div className="sub">Tu as joué toutes tes parties pour aujourd'hui.</div>
+        <div className="sub">{copy.sub}</div>
         {p.wins.length > 0 && <div className="k" style={{ marginTop: 12 }}>{p.wins.length} gain{p.wins.length > 1 ? 's' : ''} · touche B</div>}
       </div>
     )
