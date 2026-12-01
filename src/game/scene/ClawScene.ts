@@ -33,6 +33,8 @@ const BALL_CAP = 420
 const EXPECTED_BALLS = 300
 const PILE_FILL = 0.42
 const FRAME_DEPTH = 1.2
+// Width of machine frame left visible around the opening, in world units.
+const MACHINE_BORDER = 0.42
 const LOGO_URL = '/brand/logo.png'
 const PLAQUE_COLOR = '#0f0a1b'
 const INK = '#1c1a17'
@@ -714,31 +716,44 @@ export class ClawScene {
   // Straight-on shot of the cabinet, slightly above centre, framing the lit opening
   // plus a strip of the dark frame around it. Depth reads from the converging edges.
   private fitCamera() {
-    const cam = this.camera
-    if (this.look === 'studio') { this.fitStudioCamera(); return }
-    cam.fov = cam.aspect < 1 ? 46 : 38
-    const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
-    const margin = 1.4
-    const front = this.depth / 2 + FRAME_DEPTH
-    const dist = Math.max((this.bh / 2 + margin) / t, (this.bw / 2 + margin) / (t * cam.aspect))
-    this.camBase.set(0, this.bh * 0.56, front + dist)
-    this.camTarget.set(0, this.bh * 0.47, 0)
-    cam.position.copy(this.camBase)
-    cam.lookAt(this.camTarget)
-    cam.updateProjectionMatrix()
+    if (this.look === 'studio') this.fitFramedCamera(this.camera.aspect < 1 ? 26 : 22, 0.6)
+    else this.fitFramedCamera(this.camera.aspect < 1 ? 46 : 38, 0.56)
   }
 
-  // Long lens, straight on and a touch above centre, like a product shot: little
-  // perspective, the frame visible all round, a hint of the pile's top surface.
-  private fitStudioCamera() {
+  // The opening fills the screen with only a thin band of the machine around it: the
+  // distance and aim are solved so the frame's outer corners land just inside the
+  // viewport edges, with the slight downward tilt compensated so the band is even.
+  private fitFramedCamera(fov: number, heightRatio: number) {
     const cam = this.camera
-    cam.fov = cam.aspect < 1 ? 26 : 22
-    const t = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
-    const margin = 1.8
+    cam.fov = fov
+    cam.updateProjectionMatrix()
     const front = this.depth / 2 + FRAME_DEPTH
-    const dist = Math.max((this.bh / 2 + margin) / t, (this.bw / 2 + margin) / (t * cam.aspect))
-    this.camBase.set(0, this.bh * 0.6, front + dist)
-    this.camTarget.set(0, this.bh * 0.47, 0)
+    const m = MACHINE_BORDER
+    const corners = [
+      new THREE.Vector3(-this.bw / 2 - m, -m, front), new THREE.Vector3(this.bw / 2 + m, -m, front),
+      new THREE.Vector3(this.bw / 2 + m, this.bh + m, front), new THREE.Vector3(-this.bw / 2 - m, this.bh + m, front),
+    ]
+    const camY = this.bh * heightRatio
+    const halfTan = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2))
+    let dist = (this.bh / 2 + m) / halfTan
+    let targetY = this.bh * 0.47
+    const p = new THREE.Vector3()
+    for (let i = 0; i < 8; i++) {
+      cam.position.set(0, camY, front + dist)
+      cam.lookAt(0, targetY, 0)
+      cam.updateMatrixWorld()
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+      for (const c of corners) {
+        p.copy(c).project(cam)
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x)
+        minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y)
+      }
+      // Projected size scales with 1 / distance to the front plane; fit the tighter axis.
+      dist *= Math.max((maxX - minX) / 2, (maxY - minY) / 2)
+      targetY += ((minY + maxY) / 2) * halfTan * (front + dist)
+    }
+    this.camBase.set(0, camY, front + dist)
+    this.camTarget.set(0, targetY, 0)
     cam.position.copy(this.camBase)
     cam.lookAt(this.camTarget)
     cam.updateProjectionMatrix()
@@ -747,9 +762,11 @@ export class ClawScene {
   // Slow, small drift so the shot feels filmed rather than static.
   private breatheCamera() {
     const t = this.time
+    // The frame border is thin; a big drift would make its width visibly swing.
+    const k = 0.25
     this.camera.position.set(
-      this.camBase.x + Math.sin(t * 0.11) * 0.35,
-      this.camBase.y + Math.sin(t * 0.17 + 1) * 0.18,
+      this.camBase.x + Math.sin(t * 0.11) * 0.35 * k,
+      this.camBase.y + Math.sin(t * 0.17 + 1) * 0.18 * k,
       this.camBase.z + Math.sin(t * 0.07) * 0.3,
     )
     this.camera.lookAt(this.camTarget)
