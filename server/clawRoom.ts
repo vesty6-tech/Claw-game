@@ -25,9 +25,10 @@ interface Ball {
 
 export const TURN_DURATION = 25
 const CLAW_SPEED = 0.4
-const GRAB_SPEED = 0.7
+// Percent of the drop per 16 ms tick: about 3.6 s down and 3.6 s up.
+const GRAB_SPEED = 0.45
 const BOTTOM_HOLD = 0.6
-const BALL_COUNT = 300
+const BALL_COUNT = 560
 const GRAB_SUCCESS = 0.6
 
 const PLAYER_START_X: Record<Slot, number> = { 1: 20, 2: 50, 3: 80 }

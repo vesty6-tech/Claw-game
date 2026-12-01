@@ -29,9 +29,10 @@ export interface TimerAnchor { slot: number; x: number; y: number; timeLeft: num
 // Jewel tones: rubis, saphir, émeraude.
 export const PLAYER_COLORS: Record<number, string> = { 1: '#A8343A', 2: '#2C5491', 3: '#2B7457' }
 
-const BALL_CAP = 420
-const EXPECTED_BALLS = 300
-const PILE_FILL = 0.42
+const BALL_CAP = 720
+const EXPECTED_BALLS = 560
+// Share of the box height the pile fills; lower leaves the claw a longer drop.
+const PILE_FILL = 0.34
 const FRAME_DEPTH = 1.2
 // Width of machine frame left visible around the opening, in world units.
 const MACHINE_BORDER = 0.42
@@ -693,7 +694,7 @@ export class ClawScene {
     // expected balls fill a bit under half of it.
     const aspect = width / height
     const volume = 7 * EXPECTED_BALLS * aspect / PILE_FILL
-    const depth = THREE.MathUtils.clamp(Math.cbrt(volume / 0.6) * 0.6, 9, 15)
+    const depth = THREE.MathUtils.clamp(Math.cbrt(volume / 0.6) * 0.6, 9, 18)
     const bw = Math.max(12, Math.sqrt(volume / depth))
     const bh = Math.max(12, bw / aspect)
     if (Math.abs(bw - this.bw) > 0.3 || Math.abs(bh - this.bh) > 0.3 || this.box.children.length === 0) {
@@ -1465,29 +1466,40 @@ export class ClawScene {
   }
 
   // Cheap per-ball occlusion: balls buried under or behind neighbours receive less light.
-  private ballLight(i: number) {
-    const w = this.world
-    if (w.kinematic[i]) return 1
-    const x = w.px[i], y = w.py[i], z = w.pz[i]
-    const reach = 3.2
-    let occ = 0
-    for (let j = 0; j < w.n; j++) {
-      if (j === i) continue
-      const dx = w.px[j] - x, dy = w.py[j] - y, dz = w.pz[j] - z
-      const d2 = dx * dx + dy * dy + dz * dz
-      if (d2 > reach * reach) continue
-      const d = Math.sqrt(d2)
-      const near = 1 - d / reach
-      occ += near * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.3 * Math.max(0, dz / d))
-    }
-    let light = Math.max(0.48, 1 - 0.18 * occ)
-    light *= 0.85 + 0.15 * (z + this.depth / 2) / this.depth
-    return light
-  }
-
+  // Neighbours come from a coarse grid, so the cost grows with the ball count, not its square.
   private updateLights() {
     const w = this.world
-    for (let i = 0; i < w.n; i++) this.lights[i] = this.ballLight(i)
+    const reach = 3.2
+    const cell = (v: number) => Math.floor(v / reach)
+    const key = (cx: number, cy: number, cz: number) => ((cx + 512) * 1024 + (cy + 512)) * 1024 + (cz + 512)
+    const grid = new Map<number, number[]>()
+    for (let i = 0; i < w.n; i++) {
+      const k = key(cell(w.px[i]), cell(w.py[i]), cell(w.pz[i]))
+      const list = grid.get(k)
+      if (list) list.push(i)
+      else grid.set(k, [i])
+    }
+    for (let i = 0; i < w.n; i++) {
+      if (w.kinematic[i]) { this.lights[i] = 1; continue }
+      const x = w.px[i], y = w.py[i], z = w.pz[i]
+      const cx = cell(x), cy = cell(y), cz = cell(z)
+      let occ = 0
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) for (let oz = -1; oz <= 1; oz++) {
+        const list = grid.get(key(cx + ox, cy + oy, cz + oz))
+        if (!list) continue
+        for (const j of list) {
+          if (j === i) continue
+          const dx = w.px[j] - x, dy = w.py[j] - y, dz = w.pz[j] - z
+          const d2 = dx * dx + dy * dy + dz * dz
+          if (d2 > reach * reach) continue
+          const d = Math.sqrt(d2)
+          occ += (1 - d / reach) * (Math.max(0, 0.3 + 0.7 * dy / d) + 0.3 * Math.max(0, dz / d))
+        }
+      }
+      let light = Math.max(0.48, 1 - 0.18 * occ)
+      light *= 0.85 + 0.15 * (z + this.depth / 2) / this.depth
+      this.lights[i] = light
+    }
   }
 
   // Focus on the active claw, or on the top of the pile when nobody plays.
