@@ -21,6 +21,8 @@ export interface CampaignRow {
   max_plays_per_player: number | null
   ball_theme: string
   game_type: GameType
+  /** When the client logo last changed (null = no logo). */
+  logo_updated_at: Date | null
   created_at: Date
   updated_at: Date
 }
@@ -89,6 +91,52 @@ export async function resolveDefaultCampaign(now = new Date()) {
   return getCampaignBySlug('digital-bike')
 }
 
+// ---- Client logo ----
+
+/** Versioned address of the campaign's client logo, or null when it has none. */
+export const logoUrl = (c: Pick<CampaignRow, 'slug' | 'logo_updated_at'>) =>
+  c.logo_updated_at ? `/api/campaigns/${c.slug}/logo?v=${new Date(c.logo_updated_at).getTime()}` : null
+
+export const LOGO_MAX_BYTES = 3 * 1024 * 1024
+
+/** PNG, JPEG or WebP, told by the file's own signature (not the declared type). */
+export function logoMime(data: Buffer): string | null {
+  if (data.length > 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png'
+  if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg'
+  if (data.length > 12 && data.toString('ascii', 0, 4) === 'RIFF' && data.toString('ascii', 8, 12) === 'WEBP') return 'image/webp'
+  return null
+}
+
+export async function setLogo(id: string, mime: string, data: Buffer) {
+  if (!isUuid(id)) return null
+  return db().tx(async q => {
+    const c = (await q.query<CampaignRow>(
+      'UPDATE campaigns SET logo_updated_at = now(), updated_at = now() WHERE id = $1 RETURNING *', [id])).rows[0]
+    if (!c) return null
+    await q.query(`INSERT INTO campaign_logos (campaign_id, mime, data) VALUES ($1, $2, $3)
+      ON CONFLICT (campaign_id) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data`, [id, mime, data])
+    return c
+  })
+}
+
+export async function removeLogo(id: string) {
+  if (!isUuid(id)) return null
+  return db().tx(async q => {
+    await q.query('DELETE FROM campaign_logos WHERE campaign_id = $1', [id])
+    const r = await q.query<CampaignRow>(
+      'UPDATE campaigns SET logo_updated_at = NULL, updated_at = now() WHERE id = $1 RETURNING *', [id])
+    return r.rows[0] ?? null
+  })
+}
+
+export async function getLogoBySlug(slug: unknown) {
+  if (typeof slug !== 'string' || !slug) return null
+  const r = await db().query<{ mime: string; data: Uint8Array }>(
+    `SELECT l.mime, l.data FROM campaign_logos l JOIN campaigns c ON c.id = l.campaign_id WHERE c.slug = $1`, [slug.toLowerCase()])
+  const row = r.rows[0]
+  return row ? { mime: row.mime, data: Buffer.from(row.data) } : null
+}
+
 // ---- Public shape ----
 
 export async function publicCampaign(c: CampaignRow) {
@@ -102,6 +150,7 @@ export async function publicCampaign(c: CampaignRow) {
     endsAt: iso(c.ends_at),
     state: campaignState(c),
     gameType: c.game_type,
+    logoUrl: logoUrl(c),
     winProbability: roundProb(c.win_probability),
     prizes: prizes.map(p => ({ id: p.id, name: p.name, description: p.description })),
   }
@@ -117,6 +166,7 @@ export function campaignInfo(c: CampaignRow) {
     endsAt: iso(c.ends_at),
     state: campaignState(c),
     gameType: c.game_type,
+    logoUrl: logoUrl(c),
   }
 }
 
@@ -153,6 +203,7 @@ export async function adminCampaign(c: CampaignRow, baseUrl: string, q: Queryabl
     maxPlaysPerPlayer: c.max_plays_per_player,
     ballTheme: c.ball_theme,
     gameType: c.game_type,
+    logoUrl: logoUrl(c),
     createdAt: iso(c.created_at),
     updatedAt: iso(c.updated_at),
     prizes: prizes.map(adminPrize),
@@ -183,6 +234,7 @@ export async function listCampaignsSummary() {
     state: campaignState(c),
     gameType: c.game_type,
     maxPlaysPerPlayer: c.max_plays_per_player,
+    logoUrl: logoUrl(c),
     players: c.players,
     plays: c.plays,
     wins: c.wins,
@@ -420,10 +472,12 @@ export async function duplicateCampaign(id: string) {
     let slug = base
     for (let n = 2; (await q.query('SELECT 1 FROM campaigns WHERE slug = $1', [slug])).rows.length; n++) slug = `${base}-${n}`
     const c = (await q.query<CampaignRow>(
-      `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player, game_type)
-       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10) RETURNING *`,
+      `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status, win_probability, max_plays_per_player_per_day, ball_theme, max_plays_per_player, game_type, logo_updated_at)
+       VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, $10, $11) RETURNING *`,
       [slug, src.client_name, `${src.name} (copie)`.slice(0, 120), src.starts_at, src.ends_at, src.win_probability,
-        src.max_plays_per_player_per_day, src.ball_theme, src.max_plays_per_player, src.game_type])).rows[0]
+        src.max_plays_per_player_per_day, src.ball_theme, src.max_plays_per_player, src.game_type, src.logo_updated_at])).rows[0]
+    await q.query(`INSERT INTO campaign_logos (campaign_id, mime, data)
+      SELECT $1, mime, data FROM campaign_logos WHERE campaign_id = $2`, [c.id, src.id])
     await q.query(`INSERT INTO prizes (campaign_id, name, description, stock_total, weight, daily_cap, sort_order, active)
       SELECT $1, name, description, stock_total, weight, daily_cap, sort_order, active FROM prizes
       WHERE campaign_id = $2`, [c.id, src.id])

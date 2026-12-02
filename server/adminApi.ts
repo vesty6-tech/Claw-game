@@ -2,7 +2,7 @@ import express, { Router, type Request, type Response } from 'express'
 import { timingSafeEqual } from 'crypto'
 import {
   adminCampaign, archiveCampaign, createCampaign, duplicateCampaign, getCampaignById, listCampaignsSummary,
-  parseCampaignInput, resolveDefaultCampaign, updateCampaign, ValidationError,
+  LOGO_MAX_BYTES, logoMime, parseCampaignInput, removeLogo, resolveDefaultCampaign, setLogo, updateCampaign, ValidationError,
 } from './campaigns'
 import { listPlayers, listWins, playersCsv, setRedeemed } from './players'
 import { campaignStats } from './stats'
@@ -122,6 +122,31 @@ export function adminApi(hooks: AdminHooks = {}) {
     if (!(await archiveCampaign(req.params.id))) return notFound(res)
     changed(req.params.id)
     res.status(204).end()
+  }))
+
+  // Client logo, sent as the raw image (PNG, JPEG or WebP); the back office converts other formats.
+  const rawImage = express.raw({ type: () => true, limit: LOGO_MAX_BYTES })
+  r.put('/campaigns/:id/logo', (req, res, next) => rawImage(req, res, err => {
+    if (err) {
+      const tooBig = (err as { type?: string }).type === 'entity.too.large'
+      return res.status(tooBig ? 413 : 400).json({ error: tooBig ? 'Logo trop lourd : 3 Mo maximum.' : 'Fichier illisible.', fields: { logo: tooBig ? 'Logo trop lourd : 3 Mo maximum.' : 'Fichier illisible.' } })
+    }
+    next()
+  }), ah(async (req, res) => {
+    const data = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0)
+    const mime = logoMime(data)
+    if (!mime) return res.status(400).json({ error: 'Format non pris en charge : PNG, JPEG ou WebP.', fields: { logo: 'Format non pris en charge : PNG, JPEG ou WebP.' } })
+    const c = await setLogo(req.params.id, mime, data)
+    if (!c) return notFound(res)
+    changed(c.id)
+    res.json(await adminCampaign(c, baseUrl(req)))
+  }))
+
+  r.delete('/campaigns/:id/logo', ah(async (req, res) => {
+    const c = await removeLogo(req.params.id)
+    if (!c) return notFound(res)
+    changed(c.id)
+    res.json(await adminCampaign(c, baseUrl(req)))
   }))
 
   r.post('/campaigns/:id/duplicate', ah(async (req, res) => {

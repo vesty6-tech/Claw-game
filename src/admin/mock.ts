@@ -33,7 +33,7 @@ const DOMAINS = ['gmail.com', 'gmail.com', 'gmail.com', 'orange.fr', 'free.fr', 
 const deaccent = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
 
 // ---- tables
-interface CampaignRow extends Omit<CampaignInput, 'prizes'> { id: string; createdAt: string; updatedAt: string }
+interface CampaignRow extends Omit<CampaignInput, 'prizes'> { id: string; createdAt: string; updatedAt: string; logoUrl?: string | null }
 interface PrizeRow { id: string; campaignId: string; name: string; description: string; stockTotal: number; weight: number; dailyCap: number | null; sortOrder: number; active: boolean }
 interface PlayerRec { id: string; campaignId: string; firstName: string; email: string; marketingOptIn: boolean; acceptedAt: string }
 interface PlayRec { id: string; campaignId: string; playerId: string; startedAt: string; grabs: number; result: 'win' | 'lose' | 'no_grab' }
@@ -316,6 +316,11 @@ export function createMockApi(): AdminApi {
       return toCampaign(row)
     }, 400),
     archiveCampaign: id => delay(() => { guard(); const c = find(id); c.status = 'archived' as CampaignStatus; c.updatedAt = new Date().toISOString() }),
+    uploadLogo: async (id, image) => {
+      const url = await new Promise<string>(resolve => { const r = new FileReader(); r.onload = () => resolve(String(r.result)); r.readAsDataURL(image) })
+      return delay(() => { guard(); const row = find(id); row.logoUrl = url; row.updatedAt = new Date().toISOString(); return toCampaign(row) }, 300)
+    },
+    removeLogo: id => delay(() => { guard(); const row = find(id); row.logoUrl = null; row.updatedAt = new Date().toISOString(); return toCampaign(row) }),
     duplicateCampaign: id => delay(() => {
       guard()
       const src = find(id)

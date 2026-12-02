@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from 'express'
 import { randomUUID } from 'crypto'
 import { readCookie } from './auth'
-import { getCampaignBySlug, publicCampaign, resolveDefaultCampaign } from './campaigns'
+import { getCampaignBySlug, getLogoBySlug, publicCampaign, resolveDefaultCampaign } from './campaigns'
 import { findPlayerByToken, listPlayerWins, register } from './players'
 import { ah, throttle } from './http'
 
@@ -59,6 +59,17 @@ export function publicApi() {
     const c = slug ? await getCampaignBySlug(slug) : await resolveDefaultCampaign()
     if (!c || c.status === 'archived') return res.status(404).json({ error: 'Jeu introuvable.' })
     res.json({ slug: c.slug, gameType: c.game_type })
+  }))
+
+  // Client logo shown in the game background. The address carries the version (?v=), so it
+  // can be cached for good.
+  r.get('/campaigns/:slug/logo', ah(async (req, res) => {
+    const logo = await getLogoBySlug(req.params.slug)
+    if (!logo) return res.status(404).json({ error: 'Logo introuvable.' })
+    res.setHeader('Content-Type', logo.mime)
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Cache-Control', req.query.v ? 'public, max-age=31536000, immutable' : 'no-cache')
+    res.send(logo.data)
   }))
 
   r.post('/campaigns/:slug/register', ah(async (req, res) => {

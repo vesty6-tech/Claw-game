@@ -31,6 +31,9 @@ export interface AdminApi {
   playersCsv(id: string, optInOnly: boolean): Promise<Blob>
   wins(id: string, q?: string): Promise<Win[]>
   redeemWin(winId: string, redeemed: boolean): Promise<Win>
+  /** Client logo: PNG, JPEG or WebP bytes (the form converts other formats first). */
+  uploadLogo(id: string, image: Blob): Promise<Campaign>
+  removeLogo(id: string): Promise<Campaign>
 }
 
 // ---- 401 handling: any call that comes back unauthorized sends the app back to login.
@@ -47,12 +50,13 @@ const BASE = '/api/admin'
 
 async function request<T>(method: string, path: string, body?: unknown, opts: { raw?: boolean; quiet401?: boolean } = {}): Promise<T> {
   let res: Response
+  const blob = body instanceof Blob
   try {
     res = await fetch(BASE + path, {
       method,
       credentials: 'same-origin',
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers: body === undefined ? undefined : { 'Content-Type': blob ? body.type || 'application/octet-stream' : 'application/json' },
+      body: body === undefined ? undefined : blob ? body : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, 'Connexion au serveur impossible. Vérifiez votre réseau.')
@@ -110,6 +114,8 @@ export const httpApi: AdminApi = {
   playersCsv: (id, optInOnly) => request('GET', `/campaigns/${enc(id)}/players.csv${optInOnly ? '?optIn=1' : ''}`, undefined, { raw: true }),
   wins: (id, q) => request('GET', `/campaigns/${enc(id)}/wins${qs({ q })}`),
   redeemWin: (winId, redeemed) => request('POST', `/wins/${enc(winId)}/redeem`, { redeemed }),
+  uploadLogo: (id, image) => request('PUT', `/campaigns/${enc(id)}/logo`, image),
+  removeLogo: id => request('DELETE', `/campaigns/${enc(id)}/logo`),
 }
 
 // ---- Implementation selection (mock in dev only)

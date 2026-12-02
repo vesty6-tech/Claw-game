@@ -1,3 +1,5 @@
+import fs from 'fs'
+import path from 'path'
 import type { Db, Queryable } from './db'
 import { emailKey } from './email'
 
@@ -120,7 +122,34 @@ const MIGRATIONS: { version: number; name: string; sql: string; after?: (q: Quer
       ON CONFLICT (slug) DO NOTHING
     `,
   },
+  {
+    version: 5,
+    name: 'client logo per campaign (shown in the game background)',
+    sql: `
+      ALTER TABLE campaigns ADD COLUMN IF NOT EXISTS logo_updated_at timestamptz NULL;
+      CREATE TABLE IF NOT EXISTS campaign_logos (
+        campaign_id uuid PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE,
+        mime text NOT NULL,
+        data bytea NOT NULL
+      )
+    `,
+    // The claw used to show one built-in logo (Digital Bike's) on every campaign: it now
+    // belongs to that campaign only.
+    after: q => seedBuiltInLogo(q),
+  },
 ]
+
+/** Give the built-in logo (Digital Bike's) to the `digital-bike` campaign if it has none. */
+export async function seedBuiltInLogo(q: Queryable) {
+  const file = [path.join(process.cwd(), 'public/brand/logo.png'), path.join(process.cwd(), 'dist/brand/logo.png')]
+    .find(f => fs.existsSync(f))
+  if (!file) return
+  const c = (await q.query<{ id: string }>(`SELECT id FROM campaigns WHERE slug = 'digital-bike' AND logo_updated_at IS NULL`)).rows[0]
+  if (!c) return
+  await q.query(`INSERT INTO campaign_logos (campaign_id, mime, data) VALUES ($1, 'image/png', $2)
+    ON CONFLICT (campaign_id) DO NOTHING`, [c.id, fs.readFileSync(file)])
+  await q.query('UPDATE campaigns SET logo_updated_at = now() WHERE id = $1', [c.id])
+}
 
 export async function migrate(db: Db) {
   await db.query(`CREATE TABLE IF NOT EXISTS schema_migrations (

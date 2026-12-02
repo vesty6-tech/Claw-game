@@ -29,6 +29,8 @@ interface Draft {
   maxTotal: string // total plays per person over the campaign ('' = unlimited)
   maxPlays: string // per day
   ballTheme: string
+  /** Current logo URL, a freshly chosen image (data: URL), or null for none. */
+  logo: string | null
   prizes: PrizeDraft[]
 }
 
@@ -45,7 +47,7 @@ function nextHour(offsetDays: number, hour: number) {
 function blankDraft(): Draft {
   return {
     clientName: '', name: '', slug: '', startsAt: nextHour(7, 10), endsAt: nextHour(9, 19), status: 'draft',
-    winPct: 30, gameType: 'claw', maxTotal: '', maxPlays: '', ballTheme: 'studio', prizes: [emptyPrize()],
+    winPct: 30, gameType: 'claw', maxTotal: '', maxPlays: '', ballTheme: 'studio', logo: null, prizes: [emptyPrize()],
   }
 }
 
@@ -55,6 +57,7 @@ function fromCampaign(c: Campaign): Draft {
     status: c.status, winPct: Math.round(c.winProbability * 100), gameType: gameOf(c.gameType),
     maxTotal: c.maxPlaysPerPlayer == null ? '' : String(c.maxPlaysPerPlayer), maxPlays: c.maxPlaysPerPlayerPerDay == null ? '' : String(c.maxPlaysPerPlayerPerDay),
     ballTheme: c.ballTheme || 'studio',
+    logo: c.logoUrl ?? null,
     prizes: c.prizes.map(p => ({
       key: newKey(), id: p.id, name: p.name, description: p.description ?? '', stockTotal: String(p.stockTotal), weight: String(p.weight),
       dailyCap: p.dailyCap == null ? '' : String(p.dailyCap), active: p.active, won: p.won,
@@ -121,7 +124,7 @@ function validate(d: Draft): Record<string, string> {
 }
 
 /** Field keys the form shows next to their control; anything else goes in the top alert. */
-const INLINE = /^(clientName|name|slug|startsAt|endsAt|status|winProbability|gameType|maxPlaysPerPlayer|maxPlaysPerPlayerPerDay|ballTheme|prizes|prizes\.\d+\.(name|stockTotal|weight|dailyCap))$/
+const INLINE = /^(clientName|name|slug|logo|startsAt|endsAt|status|winProbability|gameType|maxPlaysPerPlayer|maxPlaysPerPlayerPerDay|ballTheme|prizes|prizes\.\d+\.(name|stockTotal|weight|dailyCap))$/
 
 const GAME_INFO: Record<GameType, string> = {
   claw: 'La pince attrape des balles dans la vitrine ; chaque balle remontée tente un lot.',
@@ -130,6 +133,77 @@ const GAME_INFO: Record<GameType, string> = {
 
 const THEME_LABEL: Record<string, string> = {
   studio: 'Studio — perle, or, chrome', neon: 'Néon — couleurs vives', pastel: 'Pastel — tons doux', silver: 'Argent — métal',
+}
+
+const LOGO_MAX_SIDE = 1600
+const LOGO_MAX_BYTES = 2.8 * 1024 * 1024
+
+/**
+ * Any image the browser can open (PNG, JPEG, WebP, SVG…) → a PNG of at most 1600 px a side,
+ * as a data: URL; WebP when the PNG would be too heavy (photos). Transparency is kept.
+ */
+async function prepareLogo(file: File): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error('Choisissez une image (PNG, JPG, WebP ou SVG).')
+  if (file.size > 20 * 1024 * 1024) throw new Error('Image trop lourde (20 Mo maximum).')
+  const url = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const i = new Image()
+      i.onload = () => resolve(i)
+      i.onerror = () => reject(new Error('Image illisible. Essayez un PNG ou un JPG.'))
+      i.src = url
+    })
+    // SVG without width/height: give it a working size.
+    let w = img.naturalWidth || 1200, h = img.naturalHeight || Math.round(w / 3)
+    const k = Math.min(1, LOGO_MAX_SIDE / Math.max(w, h))
+    w = Math.max(1, Math.round(w * k)); h = Math.max(1, Math.round(h * k))
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    const g = c.getContext('2d')!
+    g.imageSmoothingQuality = 'high'
+    g.drawImage(img, 0, 0, w, h)
+    let out = c.toDataURL('image/png')
+    if (out.length * 0.75 > LOGO_MAX_BYTES) out = c.toDataURL('image/webp', 0.9)
+    if (out.length * 0.75 > LOGO_MAX_BYTES) throw new Error('Image trop détaillée : utilisez un logo plus simple ou plus petit.')
+    return out
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function LogoField({ value, error, onChange, onError }: {
+  value: string | null; error?: string; onChange: (v: string | null) => void; onError: (msg: string) => void
+}) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
+  const pick = async (file: File | undefined) => {
+    if (!file) return
+    setBusy(true)
+    try { onChange(await prepareLogo(file)) } catch (e) { onError((e as Error).message) } finally { setBusy(false) }
+  }
+  return (
+    <Field label="Logo du client" error={error}
+      hint="PNG, JPG, WebP ou SVG, fond transparent de préférence. Affiché au fond de la vitrine (Pince) ou au centre de la scène (Éclats).">
+      {p => (
+        <div className={`logo-pick ${value ? 'has' : ''}`}
+          onDragOver={e => { e.preventDefault() }}
+          onDrop={e => { e.preventDefault(); pick(e.dataTransfer.files[0]) }}>
+          <div className="logo-prev" aria-hidden={!value}>
+            {value ? <img src={value} alt="Logo du client" /> : <span>Aucun logo</span>}
+          </div>
+          <div className="logo-act">
+            <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden
+              onChange={e => { pick(e.target.files?.[0]); e.target.value = '' }} />
+            <button {...p} type="button" className="btn" disabled={busy} onClick={() => fileRef.current?.click()}>
+              {busy ? 'Préparation…' : value ? 'Remplacer…' : 'Choisir une image…'}
+            </button>
+            {value && <button type="button" className="btn ghost" onClick={() => onChange(null)}>Retirer</button>}
+            <span className="logo-drop">ou glissez l’image ici</span>
+          </div>
+        </div>
+      )}
+    </Field>
+  )
 }
 
 /** Server field keys may be "prizes[0].stockTotal" or "prizes.0.stockTotal". */
@@ -235,8 +309,16 @@ export default function CampaignForm({ id }: { id?: string }) {
     try {
       const input = toInput(draft)
       const saved = editing ? await api.updateCampaign(id!, input) : await api.createCampaign(input)
+      let logoError = ''
+      if (draft.logo !== (saved.logoUrl ?? null)) {
+        try {
+          if (draft.logo?.startsWith('data:')) await api.uploadLogo(saved.id, await (await fetch(draft.logo)).blob())
+          else if (!draft.logo) await api.removeLogo(saved.id)
+        } catch (err) { logoError = (err as Error).message }
+      }
       setInitial(snap(draft))
-      toast(editing ? 'Campagne enregistrée.' : 'Campagne créée.')
+      if (logoError) toast(`Campagne enregistrée, mais le logo n’a pas pu être envoyé : ${logoError}`, 'err')
+      else toast(editing ? 'Campagne enregistrée.' : 'Campagne créée.')
       navigate(paths.detail(saved.id))
     } catch (err) {
       if (err instanceof ApiError && Object.keys(err.fields).length) {
@@ -317,6 +399,8 @@ export default function CampaignForm({ id }: { id?: string }) {
                     onBlur={() => draft.slug && set('slug', slugify(draft.slug))} placeholder="salon-velo-lyon" />
                 )}
               </Field>
+              <LogoField value={draft.logo} error={errors.logo} onChange={v => set('logo', v)}
+                onError={msg => setErrors(e => ({ ...e, logo: msg }))} />
             </div>
           </section>
 

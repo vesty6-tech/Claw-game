@@ -1,4 +1,5 @@
 import { ServerClock } from './clock'
+import { loadImage, logoPlate } from '../logoPlate'
 import { DEFAULT_G, PLAYER_COLORS, positionAt, expired, type BladeSample, type SliceConfig, type SliceHit, type SliceKind, type SliceObject } from './protocol'
 
 type Fragment = { kind: SliceKind; x: number; y: number; r: number; angle: number; t: number; slot: number }
@@ -15,6 +16,10 @@ export class SliceCanvas {
   private dpr = 1
   private g = DEFAULT_G
   readonly clock = new ServerClock()
+  // Client logo plate in the middle of the stage, behind the objects; redrawn at screen size.
+  private logoUrl: string | null = null
+  private plate: HTMLCanvasElement | null = null
+  private plateAtSize: { canvas: HTMLCanvasElement; w: number; h: number; key: string } | null = null
 
   constructor(private canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d', { alpha: false })!
@@ -44,6 +49,54 @@ export class SliceCanvas {
   }
   dispose() { cancelAnimationFrame(this.frame); this.clear() }
 
+  setLogo(url: string | null) {
+    if (url === this.logoUrl) return
+    this.logoUrl = url
+    this.plate = null
+    this.plateAtSize = null
+    if (!url) return
+    loadImage(url).then(img => {
+      if (this.logoUrl !== url) return
+      this.plate = logoPlate(img).canvas
+    }).catch(e => console.warn('[slice] logo', e))
+  }
+
+  /** The plate scaled once to its on-screen size (a per-frame downscale of a 2600 px canvas is costly). */
+  private sizedPlate() {
+    const plate = this.plate
+    if (!plate) return null
+    let pw = this.w * 0.3, ph = pw * plate.height / plate.width
+    const maxH = this.h * 0.26
+    if (ph > maxH) { pw *= maxH / ph; ph = maxH }
+    const key = `${Math.round(pw)}x${Math.round(ph)}@${this.dpr}`
+    if (this.plateAtSize?.key !== key) {
+      const c = document.createElement('canvas')
+      c.width = Math.max(1, Math.round(pw * this.dpr)); c.height = Math.max(1, Math.round(ph * this.dpr))
+      const g = c.getContext('2d')!
+      g.imageSmoothingQuality = 'high'
+      g.drawImage(plate, 0, 0, c.width, c.height)
+      this.plateAtSize = { canvas: c, w: pw, h: ph, key }
+    }
+    return this.plateAtSize
+  }
+
+  private drawLogo() {
+    const p = this.sizedPlate()
+    if (!p) return
+    const c = this.ctx, x = (this.w - p.w) / 2, y = this.h * 0.54 - p.h / 2
+    const pad = Math.max(3, this.h * 0.006)
+    c.save()
+    // Slim brass bezel lifted off the paper, then the enamel plate.
+    c.shadowColor = 'rgba(77,55,28,.26)'; c.shadowBlur = this.h * 0.03; c.shadowOffsetY = this.h * 0.008
+    const brass = c.createLinearGradient(x, y - pad, x, y + p.h + pad)
+    brass.addColorStop(0, '#F1DDAF'); brass.addColorStop(.45, '#C4A46F'); brass.addColorStop(1, '#8A6A3A')
+    c.fillStyle = brass
+    c.fillRect(x - pad, y - pad, p.w + pad * 2, p.h + pad * 2)
+    c.shadowColor = 'transparent'
+    c.drawImage(p.canvas, x, y, p.w, p.h)
+    c.restore()
+  }
+
   private draw = () => {
     const c = this.ctx, w = this.w, h = this.h, now = this.clock.now()
     c.clearRect(0, 0, w, h)
@@ -60,6 +113,7 @@ export class SliceCanvas {
     const lip = c.createLinearGradient(0, h * .9, 0, h)
     lip.addColorStop(0, 'rgba(176,141,87,.3)'); lip.addColorStop(.1, 'rgba(255,255,255,.7)'); lip.addColorStop(1, 'rgba(123,89,43,.09)')
     c.fillStyle = lip; c.fillRect(0, h * .9, w, h * .1)
+    this.drawLogo()
 
     c.save(); c.beginPath(); c.rect(0, 0, w, h); c.clip()
     for (const [id, o] of this.objects) {

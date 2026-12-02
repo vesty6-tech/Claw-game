@@ -5,6 +5,7 @@ import type { Db } from './db'
 import { claimCode } from './prizes'
 import { TERMS_VERSION } from './players'
 import { emailKey } from './email'
+import { seedBuiltInLogo } from './migrations'
 
 interface LegacyRegistration {
   id: string
@@ -58,6 +59,7 @@ export async function bootstrapData(db: Db, dataDir: string, now = new Date()) {
       `INSERT INTO campaigns (slug, client_name, name, starts_at, ends_at, status)
        VALUES ('digital-bike', 'Digital Bike', 'Digital Bike — lancement', $1, $2, 'active') RETURNING id`,
       [start.toISOString(), new Date(lastSeen + 30 * DAY).toISOString()])).rows[0]
+    await seedBuiltInLogo(q)
     if (!regs.length) {
       console.log('[legacy] no registrations.jsonl: created an empty "digital-bike" campaign')
       return { imported: true as const, players: 0, wins: 0 }

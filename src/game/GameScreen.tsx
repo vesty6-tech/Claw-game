@@ -90,6 +90,7 @@ export default function GameScreen() {
     socket.on('campaign', (c: CampaignInfo) => {
       // The back office switched this campaign to another game: load that game's screen.
       if (c.gameType && c.gameType !== 'claw') { window.location.reload(); return }
+      scene.setLogo(c.logoUrl ?? null)
       setCampaign(c)
     })
     socket.on('prizes', (list: PrizeView[]) => scene.setPrizes(list))

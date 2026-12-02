@@ -24,6 +24,7 @@ export default function SliceScreen() {
     socket.on('connect', () => canvas.clear())
     socket.on('campaign', (c: CampaignInfo) => {
       if (c.gameType && c.gameType !== 'slice') { window.location.reload(); return }
+      canvas.setLogo(c.logoUrl ?? null)
       setCampaign(c)
     })
     socket.on('slice_config', (c: SliceConfig) => canvas.configure(c))

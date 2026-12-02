@@ -12,6 +12,7 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 import { GlintBloomPass } from './GlintBloomPass'
 import { SoftFocusPass } from './SoftFocusPass'
 import { BallWorld, Sphere } from './physics'
+import { loadImage, logoPlate } from '../logoPlate'
 
 export interface PlayerView {
   slot: 1 | 2 | 3
@@ -36,7 +37,6 @@ const PILE_FILL = 0.34
 const FRAME_DEPTH = 1.2
 // Width of machine frame left visible around the opening, in world units.
 const MACHINE_BORDER = 0.42
-const LOGO_URL = '/brand/logo.png'
 const PLAQUE_COLOR = '#0f0a1b'
 const INK = '#1c1a17'
 const BRASS = '#d6b97f'
@@ -370,41 +370,6 @@ function makeReedNormalTexture() {
   return tex
 }
 
-// Enlarge a small bitmap in ~1.75x steps with high-quality smoothing (one big step blurs
-// more), then apply a light unsharp mask to restore edge crispness.
-function upscaleSharp(img: HTMLImageElement, factor: number) {
-  let src: HTMLCanvasElement | HTMLImageElement = img
-  let w = img.width, h = img.height
-  const tw = Math.round(img.width * factor), th = Math.round(img.height * factor)
-  while (w < tw) {
-    const nw = Math.min(tw, Math.round(w * 1.75)), nh = Math.min(th, Math.round(h * 1.75))
-    const c = document.createElement('canvas')
-    c.width = nw; c.height = nh
-    const g = c.getContext('2d')!
-    g.imageSmoothingEnabled = true
-    g.imageSmoothingQuality = 'high'
-    g.drawImage(src, 0, 0, nw, nh)
-    src = c; w = nw; h = nh
-  }
-  const out = src as HTMLCanvasElement
-  const g = out.getContext('2d', { willReadFrequently: true })!
-  const blurred = document.createElement('canvas')
-  blurred.width = w; blurred.height = h
-  const bg = blurred.getContext('2d', { willReadFrequently: true })!
-  bg.filter = `blur(${(factor * 0.45).toFixed(2)}px)`
-  bg.drawImage(out, 0, 0)
-  const a = g.getImageData(0, 0, w, h), b = bg.getImageData(0, 0, w, h)
-  const amount = 0.7
-  for (let i = 0; i < a.data.length; i += 4) {
-    for (let k = 0; k < 4; k++) {
-      const v = a.data[i + k] + (a.data[i + k] - b.data[i + k]) * amount
-      a.data[i + k] = v < 0 ? 0 : v > 255 ? 255 : v
-    }
-  }
-  g.putImageData(a, 0, 0)
-  return out
-}
-
 // A turned part: a cylinder (or cone) whose two ends have small rounded fillets, so its
 // edges catch a thin highlight like machined metal instead of a razor-sharp CG edge.
 function turned(rTop: number, rBottom: number, h: number, fillet = 0.03, segments = 64) {
@@ -559,6 +524,10 @@ export class ClawScene {
   private tmp = new THREE.Vector3()
   private mat4 = new THREE.Matrix4()
   onFrame: ((anchors: TimerAnchor[]) => void) | null = null
+  // Client logo in the back wall (from the campaign; none until it is known).
+  private logoUrl: string | null = null
+  private plaque: THREE.Group | null = null
+  private plaqueSize = { bw: 0, bh: 0, d: 0 }
 
   constructor(private canvas: HTMLCanvasElement, private brand = '', private look: Look = 'studio') {
     const studio = look === 'studio'
@@ -669,6 +638,36 @@ export class ClawScene {
       this.tick(dt, raw)
     }
     this.raf = requestAnimationFrame(loop)
+  }
+
+  /** Show this client logo in the back wall (null: no plaque). */
+  setLogo(url: string | null) {
+    if (url === this.logoUrl) return
+    this.logoUrl = url
+    if (!this.plaqueSize.bw) return
+    const { bw, bh, d } = this.plaqueSize
+    this.addPlaque(bw, bh, d)
+  }
+
+  private addPlaque(bw: number, bh: number, d: number) {
+    this.plaqueSize = { bw, bh, d }
+    if (this.plaque) {
+      this.plaque.removeFromParent()
+      this.plaque.traverse(o => {
+        if (!(o instanceof THREE.Mesh)) return
+        o.geometry.dispose()
+        // The brass bezel and pins share the claw material: keep it.
+        const m = o.material as THREE.MeshStandardMaterial
+        if (m !== this.clawMat) { m.map?.dispose(); m.dispose() }
+      })
+      this.plaque = null
+    }
+    if (!this.logoUrl) return
+    this.plaque = new THREE.Group()
+    this.box.add(this.plaque)
+    this.shadowHold = 3
+    if (this.look === 'studio') this.addLuxePlaque(this.plaque, this.logoUrl, bw, bh, d)
+    else this.addLogoPlaque(this.plaque, this.logoUrl, bw, bh, d)
   }
 
   dispose() {
@@ -804,14 +803,13 @@ export class ClawScene {
 
   // Sponsor logo set into the back wall: a dark recessed plaque with a neon rim, the logo
   // on it slightly over-exposed so its light parts glow like a backlit sign.
-  private addLogoPlaque(bw: number, bh: number, d: number) {
+  private addLogoPlaque(plaque: THREE.Group, url: string, bw: number, bh: number, d: number) {
     const w = Math.min(bw * 0.46, 14)
-    const plaque = new THREE.Group()
     plaque.position.set(0, bh * 0.72, -d / 2 + 0.06)
-    this.box.add(plaque)
 
     const img = new Image()
     img.onload = () => {
+      if (this.plaque !== plaque) return
       // Flatten the logo onto the plaque colour: the glass in front only lets opaque
       // objects through, so a transparent logo would vanish behind it.
       const pad = 0.09
@@ -846,56 +844,26 @@ export class ClawScene {
       logo.position.z = 0.065
       plaque.add(rim, face, logo)
     }
-    img.src = LOGO_URL
+    img.src = url
   }
 
-  // Studio sponsor plaque: the logo on an ink enamel plate with an engraved gold hairline,
+  // Studio sponsor plaque: the client logo on an enamel plate with an engraved gold hairline,
   // held in a slim polished-brass bezel and lifted off the reeded wall on two brass pins.
-  private addLuxePlaque(bw: number, bh: number, d: number) {
-    const w = THREE.MathUtils.clamp(bw * 0.27, 4.4, 9.5)
-    const plaque = new THREE.Group()
+  private addLuxePlaque(plaque: THREE.Group, url: string, bw: number, bh: number, d: number) {
     plaque.position.set(0, bh * 0.72, -d / 2 + 0.22)
-    this.box.add(plaque)
 
-    const img = new Image()
-    img.onload = () => {
-      const padX = 0.15, padY = 0.5
-      const logo = upscaleSharp(img, 3)
-      const c = document.createElement('canvas')
-      c.width = Math.round(logo.width * (1 + padX * 2))
-      c.height = Math.round(logo.height * (1 + padY * 2))
-      const g = c.getContext('2d')!
-      const enamel = g.createLinearGradient(0, 0, 0, c.height)
-      enamel.addColorStop(0, '#26231f')
-      enamel.addColorStop(1, '#161412')
-      g.fillStyle = enamel
-      g.fillRect(0, 0, c.width, c.height)
-      // Logo, with its pure white warmed to ivory so it sits with the cabinet.
-      const l = logo
-      const lg = l.getContext('2d')!
-      const px = lg.getImageData(0, 0, l.width, l.height)
-      for (let i = 0; i < px.data.length; i += 4) {
-        const r = px.data[i], gg = px.data[i + 1], b = px.data[i + 2]
-        if (r > 200 && gg > 200 && b > 200) { px.data[i] = 246; px.data[i + 1] = 239; px.data[i + 2] = 226 }
-      }
-      lg.putImageData(px, 0, 0)
-      g.imageSmoothingQuality = 'high'
-      g.drawImage(l, l.width * padX, l.height * padY)
-      // Engraved double hairline inset from the edge
-      const inset = c.height * 0.1
-      g.strokeStyle = 'rgba(196, 160, 104, 0.85)'
-      g.lineWidth = Math.max(1.5, c.height * 0.008)
-      g.strokeRect(inset, inset, c.width - inset * 2, c.height - inset * 2)
-      g.strokeStyle = 'rgba(196, 160, 104, 0.35)'
-      g.lineWidth = Math.max(1, c.height * 0.004)
-      const inset2 = inset + c.height * 0.03
-      g.strokeRect(inset2, inset2, c.width - inset2 * 2, c.height - inset2 * 2)
+    loadImage(url).then(img => {
+      if (this.plaque !== plaque) return
+      const { canvas: c, light } = logoPlate(img)
       const tex = new THREE.CanvasTexture(c)
       tex.colorSpace = THREE.SRGBColorSpace
       tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy()
       tex.minFilter = THREE.LinearMipmapLinearFilter
 
-      const pw = w, ph = w * c.height / c.width
+      // Wide logos keep their width; square or tall ones are held to a band below the rail.
+      let pw = THREE.MathUtils.clamp(bw * 0.27, 4.4, 9.5), ph = pw * c.height / c.width
+      const maxH = bh * 0.22
+      if (ph > maxH) { pw *= maxH / ph; ph = maxH }
       const bezel = new THREE.Mesh(new RoundedBoxGeometry(pw + 0.28, ph + 0.28, 0.16, 5, 0.1), this.clawMat)
       bezel.position.z = -0.02
       bezel.castShadow = true
@@ -903,7 +871,7 @@ export class ClawScene {
       const face = new THREE.Mesh(
         new THREE.PlaneGeometry(pw, ph),
         new THREE.MeshPhysicalMaterial({
-          map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 0.7,
+          map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: light ? 0.22 : 0.7,
           roughness: 0.6, metalness: 0, clearcoat: 0.5, clearcoatRoughness: 0.35, envMapIntensity: 0.3,
         }),
       )
@@ -915,8 +883,8 @@ export class ClawScene {
         pin.position.set(x * pw * 0.42, 0, -0.2)
         plaque.add(pin)
       }
-    }
-    img.src = LOGO_URL
+      this.shadowHold = 3
+    }).catch(e => console.warn('[scene] logo', e))
   }
 
   // Wall gradient for the studio look: porcelain under the light, warm sand lower down.
@@ -1035,7 +1003,8 @@ export class ClawScene {
     this.vitrineGlare.position.set(0, bh / 2, d / 2 + FRAME_DEPTH * 0.5)
     this.overlay.add(this.vitrineGlare)
 
-    this.addLuxePlaque(bw, bh, d)
+    // The old plaque went with the box; addPlaque frees its textures.
+    this.addPlaque(bw, bh, d)
 
     const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.14, 0.3, 3, 0.06), this.clawMat)
     rail.position.set(0, bh - 0.5, this.clawZ()); rail.castShadow = true
@@ -1134,7 +1103,8 @@ export class ClawScene {
     for (const y of [-0.05, bh + 0.05]) strip(bw + 0.2, 0.06, 0.06, 0, y, z, lip)
     for (const x of [-bw / 2 - 0.05, bw / 2 + 0.05]) strip(0.06, bh + 0.2, 0.06, x, bh / 2, z, lip)
 
-    this.addLogoPlaque(bw, bh, d)
+    // The old plaque went with the box; addPlaque frees its textures.
+    this.addPlaque(bw, bh, d)
 
     // Slim dark rail the claws ride on
     const rail = new THREE.Mesh(new RoundedBoxGeometry(bw - 0.4, 0.22, 0.42, 3, 0.08), this.darkMetal)

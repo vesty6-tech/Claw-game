@@ -15,6 +15,8 @@ export interface CampaignInfo {
   endsAt: string
   state: CampaignState
   gameType?: GameType
+  /** Client logo for the game background (null: none). */
+  logoUrl?: string | null
 }
 
 export interface PublicCampaign extends CampaignInfo {

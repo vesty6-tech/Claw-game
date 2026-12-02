@@ -270,6 +270,19 @@ export const CSS = `
 /* ---------- campaign form */
 .form-grid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
 .form-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ph-logo { flex: 0 0 auto; width: 88px; height: 56px; object-fit: contain; padding: 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: repeating-conic-gradient(#EFE8DC 0 25%, #FBF8F2 0 50%) 0 0 / 12px 12px; }
+@media (max-width: 560px) { .ph-logo { width: 64px; height: 44px; } }
+.logo-pick { display: flex; align-items: center; gap: 14px; padding: 10px; border: 1px dashed var(--line-strong);
+  border-radius: var(--radius); background: var(--field); }
+.logo-prev { flex: 0 0 auto; width: 168px; height: 84px; display: grid; place-items: center; border-radius: 8px;
+  border: 1px solid var(--line); color: var(--muted-ink); font-size: 12px;
+  background: repeating-conic-gradient(#EFE8DC 0 25%, #FBF8F2 0 50%) 0 0 / 14px 14px; }
+.logo-prev img { max-width: 90%; max-height: 80%; object-fit: contain; }
+.logo-pick:not(.has) .logo-prev { background: var(--porcelain); }
+.logo-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.logo-drop { font-size: 12px; color: var(--muted-ink); }
+@media (max-width: 560px) { .logo-pick { flex-direction: column; align-items: stretch; } .logo-prev { width: 100%; } }
 .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
 .prob-out { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }

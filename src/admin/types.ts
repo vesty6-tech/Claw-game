@@ -19,6 +19,8 @@ export interface CampaignSummary {
   gameType?: GameType
   /** Total plays per person over the campaign (null = unlimited); may be absent from the list. */
   maxPlaysPerPlayer?: number | null
+  /** Client logo shown in the game background (null = none). */
+  logoUrl?: string | null
   players: number
   plays: number
   wins: number
@@ -67,6 +69,8 @@ export interface Campaign extends Omit<CampaignInput, 'prizes'> {
   updatedAt: string
   prizes: Prize[]
   urls: { screen: string; play: string }
+  /** Client logo shown in the game background (null = none); changed with uploadLogo/removeLogo. */
+  logoUrl?: string | null
 }
 
 export interface Stats {

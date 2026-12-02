@@ -48,7 +48,9 @@ export default function CampaignDetail({ id, tab }: { id: string; tab: Tab }) {
     <>
       <div className="crumbs"><a {...linkProps(paths.list())}>Campagnes</a><span aria-hidden="true">/</span><span>{c.clientName}</span></div>
       <div className="ph">
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 16 }}>
+          {c.logoUrl && <img className="ph-logo" src={c.logoUrl} alt={`Logo ${c.clientName}`} />}
+          <div style={{ minWidth: 0 }}>
           <h1>{c.name}</h1>
           <div className="meta">
             <StateBadge state={c.state} />
@@ -59,6 +61,7 @@ export default function CampaignDetail({ id, tab }: { id: string; tab: Tab }) {
             {c.maxPlaysPerPlayer ? <span>{fmtTotalCap(c.maxPlaysPerPlayer)}</span> : null}
             {c.maxPlaysPerPlayerPerDay ? <span>{c.maxPlaysPerPlayerPerDay} parties / joueur / jour</span>
               : !c.maxPlaysPerPlayer ? <span>Parties illimitées</span> : null}
+          </div>
           </div>
         </div>
         <div className="actions">
