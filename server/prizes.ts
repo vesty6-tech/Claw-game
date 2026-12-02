@@ -52,7 +52,7 @@ export function pickPrize(winProbability: number, candidates: DrawCandidate[], r
  * Also counts the grab on the play. A player who already won gets nothing more.
  */
 export async function drawPrize(
-  args: { campaignId: string; playerId: string; playId: string | null },
+  args: { campaignId: string; playerId: string; playId: string | null; unlimited?: boolean },
   rand: () => number = Math.random,
   now = new Date(),
 ): Promise<DrawResult | null> {
@@ -63,8 +63,11 @@ export async function drawPrize(
     if (args.playId) await q.query('UPDATE plays SET grabs = grabs + 1 WHERE id = $1', [args.playId])
     // One gift per person and campaign; checked under the campaign lock, so it holds even if the
     // same player plays from two phones at once.
-    const already = await q.query('SELECT 1 FROM wins WHERE campaign_id = $1 AND player_id = $2 LIMIT 1', [args.campaignId, args.playerId])
-    if (already.rows.length) return null
+    // Test addresses (UNLIMITED_EMAILS) may win again.
+    if (!args.unlimited) {
+      const already = await q.query('SELECT 1 FROM wins WHERE campaign_id = $1 AND player_id = $2 LIMIT 1', [args.campaignId, args.playerId])
+      if (already.rows.length) return null
+    }
 
     const candidates = await loadCandidates(q, args.campaignId, now)
     const picked = pickPrize(c.win_probability, candidates, rand)

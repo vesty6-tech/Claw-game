@@ -144,3 +144,32 @@ test('admin: maxPlaysPerPlayer is optional and kept when not sent', async () => 
   assert.equal((await updateCampaign(c.id, input))!.max_plays_per_player, 3)
   assert.equal((await updateCampaign(c.id, { ...input, maxPlaysPerPlayer: null }))!.max_plays_per_player, null)
 })
+
+test('UNLIMITED_EMAILS: a test address ignores the limits, wins again and does not bind the phone', async () => {
+  const prev = process.env.UNLIMITED_EMAILS
+  process.env.UNLIMITED_EMAILS = 'testeur@example.com, autre@example.com'
+  try {
+    const c = await makeCampaign({ maxPlaysPerPlayer: 1, prizes: [{ name: 'Gourde', stockTotal: 10 }] })
+    const r = await register(c.slug, person('Testeur+x@example.com'), { deviceIds: ['test-phone-0001'] })
+    assert.ok(r.ok)
+    const p = (await db.query<{ id: string }>('SELECT id FROM players WHERE token = $1', [r.token])).rows[0]
+    const draw = () => drawPrize({ campaignId: c.id, playerId: p.id, playId: null, unlimited: true })
+    assert.ok(await draw())
+    assert.ok(await draw(), 'a second gift for the test address')
+
+    // Already won and over the total cap, still gets a turn, and plays.
+    await db.query('INSERT INTO plays (campaign_id, player_id) VALUES ($1, $2)', [c.id, p.id])
+    const ph = phone(c.slug, r.token)
+    await ph.waitFor('assigned')
+    ph.s.emit('move', { dir: 'left' })
+    await sleep(150)
+    assert.equal(ph.has('limit_reached'), false)
+    ph.s.disconnect()
+
+    // The phone stays free for someone else.
+    assert.equal((await register(c.slug, person('quelquun@ex.com'), { deviceIds: ['test-phone-0001'] })).ok, true)
+  } finally {
+    if (prev === undefined) delete process.env.UNLIMITED_EMAILS
+    else process.env.UNLIMITED_EMAILS = prev
+  }
+})

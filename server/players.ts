@@ -2,7 +2,7 @@ import { randomUUID } from 'crypto'
 import { db, isUuid } from './db'
 import { campaignState, getCampaignBySlug, type CampaignRow } from './campaigns'
 import { formatFrLong, formatFrStamp, parisDay } from './time'
-import { emailKey, isDisposable } from './email'
+import { emailKey, isDisposable, isUnlimited } from './email'
 
 // Bump when the terms text changes, so each registration records which version was accepted.
 export const TERMS_VERSION = '2026-11-28'
@@ -62,7 +62,9 @@ export async function register(slug: unknown, body: unknown, ctx: DeviceContext 
   if (isDisposable(email)) return { ok: false, status: 400, error: 'Les adresses email jetables ne sont pas acceptées. Utilise ton adresse habituelle.' }
 
   const key = emailKey(email)
-  const devices = [...new Set((ctx.deviceIds ?? []).filter(d => typeof d === 'string' && DEVICE_RE.test(d)))]
+  // Test addresses neither check nor bind the phone (it stays free for a normal sign-up).
+  const devices = isUnlimited(email) ? []
+    : [...new Set((ctx.deviceIds ?? []).filter(d => typeof d === 'string' && DEVICE_RE.test(d)))]
 
   return db().tx(async q => {
     // One sign-up at a time per campaign, so two tabs cannot race past the checks below.

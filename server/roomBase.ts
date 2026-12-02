@@ -3,6 +3,7 @@ import { campaignInfo, campaignState, getCampaignById, type CampaignRow, type Ga
 import { drawPrize } from './prizes'
 import { endPlay, participation, startPlay, type PlayerRow } from './players'
 import { parisDay } from './time'
+import { isUnlimited } from './email'
 
 // What every game room shares, whatever the game: membership, the 3 slots and the queue,
 // participation rules (one gift per person, total and daily caps, a turn counts as a play only
@@ -252,6 +253,7 @@ export abstract class GameRoom<P extends BasePlayer = BasePlayer> {
   private limitReason(socketId: string): LimitReason | null {
     const d = this.data(socketId)
     if (!d) return 'total'
+    if (isUnlimited(d.player.email)) return null
     const u = this.usageOf(d.player.id)
     if (u.won) return 'won'
     const total = this.campaign.max_plays_per_player
@@ -302,9 +304,10 @@ export abstract class GameRoom<P extends BasePlayer = BasePlayer> {
    */
   protected async resolveDraw(p: P, extra: Record<string, unknown> = {}) {
     const { socketId, playerId, slot, name, score } = p
+    const unlimited = isUnlimited(this.data(socketId)?.player.email ?? '')
     let res: Awaited<ReturnType<typeof drawPrize>> = null
     try {
-      res = await drawPrize({ campaignId: this.campaign.id, playerId, playId: p.playId ? await p.playId : null })
+      res = await drawPrize({ campaignId: this.campaign.id, playerId, playId: p.playId ? await p.playId : null, unlimited })
     } catch (e) {
       console.error('[room] draw failed', e)
     }

@@ -17,6 +17,17 @@ export function emailKey(email: string) {
   return `${local}@${domain}`
 }
 
+/**
+ * Test addresses (env `UNLIMITED_EMAILS`, comma or space separated): no play limits, several
+ * gifts, and no phone binding, on every campaign. Kept out of the code, the repository is public.
+ */
+export function isUnlimited(email: string) {
+  const list = (process.env.UNLIMITED_EMAILS ?? '').split(/[\s,;]+/).filter(Boolean)
+  if (!list.length || !email) return false
+  const key = emailKey(email)
+  return list.some(e => emailKey(e) === key)
+}
+
 // Disposable-mail services commonly used to sign up twice (yopmail first, in France).
 const DISPOSABLE = new Set([
   'yopmail.com', 'yopmail.fr', 'yopmail.net', 'cool.fr.nf', 'jetable.fr.nf', 'courriel.fr.nf', 'moncourrier.fr.nf',
